@@ -1,5 +1,6 @@
 import { marked, Renderer } from "marked";
 import { type Highlighter, createHighlighter } from "shiki";
+import sanitizeHtml from "sanitize-html";
 
 let highlighter: Highlighter | null = null;
 
@@ -35,4 +36,37 @@ export async function renderMarkdown(markdown: string): Promise<string> {
   };
 
   return marked.parse(markdown, { renderer }) as string;
+}
+
+/**
+ * Same rendering as renderMarkdown, but sanitized afterward — for
+ * user-generated content (e.g. comments) where any enrolled user, not just
+ * the course instructor, can be the author. Strips scripts/handlers/etc.
+ * Pure-JS (no DOM shim), so it can't leak Node-only globals into the client
+ * bundle the way a jsdom-backed sanitizer can.
+ */
+export async function renderUserMarkdown(markdown: string): Promise<string> {
+  const html = await renderMarkdown(markdown);
+
+  return sanitizeHtml(html, {
+    allowedTags: [
+      "p", "br", "hr", "strong", "em", "del", "code", "pre", "span", "a",
+      "ul", "ol", "li", "blockquote",
+      "h1", "h2", "h3", "h4", "h5", "h6",
+      "table", "thead", "tbody", "tr", "th", "td",
+    ],
+    allowedAttributes: {
+      a: ["href", "title"],
+      span: ["style", "class"],
+      pre: ["style", "class", "tabindex"],
+      code: ["class"],
+    },
+    allowedSchemes: ["http", "https", "mailto"],
+    transformTags: {
+      a: sanitizeHtml.simpleTransform("a", {
+        target: "_blank",
+        rel: "noopener noreferrer",
+      }),
+    },
+  });
 }

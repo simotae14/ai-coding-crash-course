@@ -4,6 +4,7 @@ import {
   integer,
   real,
   uniqueIndex,
+  type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 
 export enum UserRole {
@@ -268,6 +269,38 @@ export const ratings = sqliteTable(
     uniqueIndex("ratings_user_course_idx").on(table.userId, table.courseId),
   ]
 );
+
+export const lessonComments = sqliteTable("lesson_comments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  lessonId: integer("lesson_id")
+    .notNull()
+    .references(() => lessons.id),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id),
+  content: text("content").notNull(),
+  // Set on a question comment once an instructor answers it from the queue;
+  // points at the reply comment. Not used to render nested threads.
+  answeredByCommentId: integer("answered_by_comment_id").references(
+    (): AnySQLiteColumn => lessonComments.id,
+    { onDelete: "set null" }
+  ),
+  // Set on a reply comment, pointing at the comment it replies to. One level
+  // of nesting only — replies render under their parent in the lesson UI.
+  replyToCommentId: integer("reply_to_comment_id").references(
+    (): AnySQLiteColumn => lessonComments.id,
+    { onDelete: "set null" }
+  ),
+  // Soft-delete marker. Deleted comments keep their row (so replies stay
+  // attached) but render as a placeholder instead of their real content.
+  deletedAt: text("deleted_at"),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
 
 export const videoWatchEvents = sqliteTable("video_watch_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),

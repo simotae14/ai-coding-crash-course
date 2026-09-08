@@ -36,6 +36,27 @@
       "when": 1788856611565,
       "tag": "0004_remarkable_maria_hill",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1788878323048,
+      "tag": "0005_amusing_wind_dancer",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1788880950479,
+      "tag": "0006_lonely_stark_industries",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1788881568157,
+      "tag": "0007_quick_union_jack",
+      "breakpoints": true
     }
   ]
 }

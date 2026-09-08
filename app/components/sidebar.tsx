@@ -7,6 +7,7 @@ import {
   BookOpen,
   LayoutDashboard,
   GraduationCap,
+  MessageCircleQuestion,
   Shield,
   Tag,
   Users,
@@ -64,6 +65,12 @@ const navItems: NavItem[] = [
     label: "My Courses",
     to: "/instructor",
     icon: <GraduationCap className="size-4" />,
+    roles: [UserRole.Instructor],
+  },
+  {
+    label: "Questions",
+    to: "/instructor/questions",
+    icon: <MessageCircleQuestion className="size-4" />,
     roles: [UserRole.Instructor],
   },
   {
