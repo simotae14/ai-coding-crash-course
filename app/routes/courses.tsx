@@ -2,11 +2,12 @@ import { Form, Link, useSearchParams, useNavigation, isRouteErrorResponse } from
 import type { Route } from "./+types/courses";
 import { buildCourseQuery, getLessonCountForCourse } from "~/services/courseService";
 import { getAllCategories } from "~/services/categoryService";
+import { getAverageRatingForCourse } from "~/services/ratingService";
 import { CourseStatus } from "~/db/schema";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, BookOpen, Search } from "lucide-react";
+import { AlertTriangle, BookOpen, Search, Star } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { UserAvatar } from "~/components/user-avatar";
 import { getCurrentUserId } from "~/lib/session";
@@ -59,18 +60,40 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     const pppPrice = course.pppEnabled
       ? calculatePppPrice(course.price, country)
       : course.price;
+    const { average: averageRating, count: ratingCount } =
+      getAverageRatingForCourse(course.id);
     return {
       ...course,
       lessonCount: getLessonCountForCourse(course.id),
       progress: userProgress?.progress ?? null,
       completedLessons: userProgress?.completedLessons ?? null,
       pppPrice,
+      averageRating,
+      ratingCount,
     };
   });
 
   const categories = getAllCategories();
 
   return { courses: coursesWithLessonCount, categories, search, category, currentUserId };
+}
+
+function AverageRatingBadge({
+  average,
+  count,
+}: {
+  average: number | null;
+  count: number;
+}) {
+  if (count === 0) return null;
+
+  return (
+    <div className="mb-1 flex items-center gap-1">
+      <Star className="size-3.5 fill-yellow-400 text-yellow-400" />
+      <span className="text-xs font-medium">{average!.toFixed(1)}</span>
+      <span className="text-xs text-muted-foreground">({count})</span>
+    </div>
+  );
 }
 
 function CourseCardSkeleton() {
@@ -203,6 +226,10 @@ export default function CourseCatalog({ loaderData }: Route.ComponentProps) {
                   <h3 className="text-lg font-semibold leading-tight group-hover:text-primary">
                     {course.title}
                   </h3>
+                  <AverageRatingBadge
+                    average={course.averageRating}
+                    count={course.ratingCount}
+                  />
                 </CardHeader>
                 <CardContent>
                   <p className="line-clamp-2 text-sm text-muted-foreground">
