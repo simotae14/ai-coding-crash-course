@@ -1,6 +1,7 @@
-import { useEffect } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useFetcher, useSearchParams } from "react-router";
 import { toast } from "sonner";
+import { z } from "zod";
 import type { Route } from "./+types/courses.$slug";
 import {
   getCourseBySlug,
@@ -13,6 +14,11 @@ import {
   getLessonProgressForCourse,
   getNextIncompleteLesson,
 } from "~/services/progressService";
+import {
+  getAverageRatingForCourse,
+  getRatingForUser,
+  rateCourse,
+} from "~/services/ratingService";
 import { getCurrentUserId } from "~/lib/session";
 import { LessonProgressStatus } from "~/db/schema";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
@@ -33,15 +39,22 @@ import {
   Clock,
   Pencil,
   PlayCircle,
+  Star,
   Users,
 } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
 import { UserAvatar } from "~/components/user-avatar";
 import { data, isRouteErrorResponse } from "react-router";
-import { formatDuration, formatPrice } from "~/lib/utils";
+import { cn, formatDuration, formatPrice } from "~/lib/utils";
 import { renderMarkdown } from "~/lib/markdown.server";
 import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo } from "~/lib/ppp";
+import { parseFormData } from "~/lib/validation";
+
+const rateCourseSchema = z.object({
+  intent: z.literal("rate-course"),
+  rating: z.coerce.number().int().min(1).max(5),
+});
 
 export function meta({ loaderData }: Route.MetaArgs) {
   const title = loaderData?.course?.title ?? "Course";
@@ -71,6 +84,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   let progress = 0;
   let lessonProgressMap: Record<number, string> = {};
   let nextLessonId: number | null = null;
+  let userRating: number | null = null;
 
   if (currentUserId) {
     enrolled = isUserEnrolled(currentUserId, course.id);
@@ -88,8 +102,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
       const nextLesson = getNextIncompleteLesson(currentUserId, course.id);
       nextLessonId = nextLesson?.id ?? null;
+
+      userRating = getRatingForUser(currentUserId, course.id)?.rating ?? null;
     }
   }
+
+  const { average: averageRating, count: ratingCount } =
+    getAverageRatingForCourse(course.id);
 
   // Render sales copy from Markdown to HTML server-side
   const salesCopyHtml = courseWithDetails.salesCopy
@@ -113,10 +132,43 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     currentUserId,
     pppPrice,
     tierInfo,
+    averageRating,
+    ratingCount,
+    userRating,
   };
 }
 
-// No action — enrollment is handled via the purchase confirmation page
+export async function action({ params, request }: Route.ActionArgs) {
+  const slug = params.slug;
+  const course = getCourseBySlug(slug);
+  if (!course) {
+    throw data("Course not found", { status: 404 });
+  }
+
+  const currentUserId = await getCurrentUserId(request);
+  if (!currentUserId) {
+    throw data("You must be logged in", { status: 401 });
+  }
+
+  const formData = await request.formData();
+  const parsed = parseFormData(formData, rateCourseSchema);
+
+  if (!parsed.success) {
+    return data(
+      { error: Object.values(parsed.errors)[0] ?? "Invalid rating." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const rating = rateCourse(currentUserId, course.id, parsed.data.rating);
+    return { rating: rating.rating };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to save rating.";
+    return data({ error: message }, { status: 400 });
+  }
+}
 
 export function HydrateFallback() {
   return (
@@ -181,6 +233,9 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
     currentUserId,
     pppPrice,
     tierInfo,
+    averageRating,
+    ratingCount,
+    userRating,
   } = loaderData;
   const isInstructor = currentUserId === course.instructorId;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -298,6 +353,9 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
             </Link>
           )}
         </div>
+        <div className="mb-3">
+          <AverageRatingDisplay average={averageRating} count={ratingCount} />
+        </div>
         <p className="mb-4 text-lg text-muted-foreground">
           {course.description}
         </p>
@@ -413,6 +471,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                       Buy More Seats
                     </Button>
                   </Link>
+                  <RatingWidget userRating={userRating} />
                 </>
               ) : (
                 enrollButton
@@ -446,6 +505,100 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
           </Card>
         </div>
       </div>
+    </div>
+  );
+}
+
+function AverageRatingDisplay({
+  average,
+  count,
+}: {
+  average: number | null;
+  count: number;
+}) {
+  if (count === 0) {
+    return (
+      <span className="text-sm text-muted-foreground">No ratings yet</span>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="flex">
+        {[1, 2, 3, 4, 5].map((star) => (
+          <Star
+            key={star}
+            className={cn(
+              "size-4",
+              star <= Math.round(average!)
+                ? "fill-yellow-400 text-yellow-400"
+                : "text-muted-foreground"
+            )}
+          />
+        ))}
+      </div>
+      <span className="text-sm font-medium">{average!.toFixed(1)}</span>
+      <span className="text-sm text-muted-foreground">
+        ({count} {count === 1 ? "rating" : "ratings"})
+      </span>
+    </div>
+  );
+}
+
+function RatingWidget({ userRating }: { userRating: number | null }) {
+  const fetcher = useFetcher<{ rating?: number; error?: string }>({
+    key: "rate-course",
+  });
+  const [hovered, setHovered] = useState<number | null>(null);
+  const isSubmitting = fetcher.state !== "idle";
+  const submittedRating = fetcher.formData
+    ? Number(fetcher.formData.get("rating"))
+    : null;
+  const displayRating = hovered ?? submittedRating ?? userRating ?? 0;
+
+  useEffect(() => {
+    if (fetcher.state === "idle" && fetcher.data) {
+      if (fetcher.data.error) {
+        toast.error(fetcher.data.error);
+      } else if (fetcher.data.rating) {
+        toast.success("Thanks for rating this course!");
+      }
+    }
+  }, [fetcher.state, fetcher.data]);
+
+  return (
+    <div className="border-t pt-4">
+      <p className="mb-2 text-sm font-medium">
+        {userRating ? "Your rating" : "Rate this course"}
+      </p>
+      <fetcher.Form
+        method="post"
+        className="flex gap-1"
+        onMouseLeave={() => setHovered(null)}
+      >
+        <input type="hidden" name="intent" value="rate-course" />
+        {[1, 2, 3, 4, 5].map((star) => (
+          <button
+            key={star}
+            type="submit"
+            name="rating"
+            value={star}
+            disabled={isSubmitting}
+            onMouseEnter={() => setHovered(star)}
+            aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
+            className="disabled:opacity-50"
+          >
+            <Star
+              className={cn(
+                "size-6 transition-colors",
+                star <= displayRating
+                  ? "fill-yellow-400 text-yellow-400"
+                  : "text-muted-foreground hover:text-yellow-400"
+              )}
+            />
+          </button>
+        ))}
+      </fetcher.Form>
     </div>
   );
 }
