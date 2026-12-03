@@ -1,3 +1,3 @@
-## Docs
+## Database
 
-- **Database migrations** — [`docs/database-migrations.md`](docs/database-migrations.md). Follow these steps for every database change, and when `npm run db:seed` fails to start.
+Whenever you make a database change, follow the steps in [docs/database-migrations.md](docs/database-migrations.md).

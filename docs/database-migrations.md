@@ -1,10 +1,10 @@
-# Database Migrations
+## Database Migrations
 
 The database is **disposable**. `data.db` is gitignored and holds nothing but seed data, so every schema change is free: migrate, throw the file away, reseed from scratch.
 
 Disposable is also why `scripts/seed.ts` is part of every schema change rather than a follow-up. The seed script is the definition of the starting data, and it recreates the whole database on each run — so a schema change that skips it produces data whose shape no longer matches the schema.
 
-## Steps
+### Steps
 
 1. **Edit the schema** — `app/db/schema.ts`.
 
@@ -22,7 +22,7 @@ Disposable is also why `scripts/seed.ts` is part of every schema change rather t
 
 Done when every table changed in step 1 is accounted for in step 3, `npm run db:seed` prints its summary, and the typecheck passes.
 
-## When the seed fails to start
+### When the seed fails to start
 
 A half-applied migration can leave `data.db` in a state the seed cannot drop its way out of. Delete it and reseed:
 
@@ -33,6 +33,6 @@ npm run db:seed
 
 Nothing is lost — the file is rebuilt from `drizzle/` and `scripts/seed.ts`.
 
-## `npm run db:migrate`
+### `npm run db:migrate`
 
 `npm run db:migrate` applies pending migrations to the existing `data.db`, preserving the rows already in it. The seed already migrates before it inserts, so the steps above never need it. Reach for it when you specifically want to watch a migration land on existing data.
