@@ -1,3 +1,3 @@
-# Navigation
+## Navigation
 
-- `scripts/seed.ts` — the definition of the database's starting data, rebuilt from scratch on every `npm run db:seed`. Every schema change lands here too.
+`scripts/seed.ts` recreates the database and needs updating with every schema change.

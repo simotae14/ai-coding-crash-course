@@ -65,7 +65,7 @@ export function seedBaseData(testDb: ReturnType<typeof createTestDb>) {
       title: "Test Course",
       slug: "test-course",
       description: "A test course",
-      salesCopy: "## Test Course\n\nSales copy for the test course.",
+      salesCopy: "Sales copy",
       instructorId: instructor.id,
       categoryId: category.id,
       status: schema.CourseStatus.Published,
