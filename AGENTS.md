@@ -1,3 +1,3 @@
-## Database
+## Navigation
 
-Whenever you make a database change, use the `database-migrations` skill.
+`scripts/seed.ts` recreates the database and needs updating with every schema change.
