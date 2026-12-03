@@ -1,3 +1,3 @@
 ## Database
 
-Whenever you make a database change, follow the steps in [docs/database-migrations.md](docs/database-migrations.md).
+Whenever you make a database change, use the `database-migrations` skill.
