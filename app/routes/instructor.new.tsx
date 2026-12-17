@@ -81,8 +81,7 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
-  const { title, description, salesCopy, categoryId, coverImageUrl } =
-    parsed.data;
+  const { title, description, salesCopy, categoryId, coverImageUrl } = parsed.data;
 
   const slug = generateSlug(title);
 
@@ -198,17 +197,13 @@ export default function InstructorNewCourse({
               <Textarea
                 id="salesCopy"
                 name="salesCopy"
-                placeholder="Write the long-form pitch shown on the public course page..."
+                placeholder="Pitch the course to prospective students (Markdown supported)..."
                 rows={8}
                 aria-invalid={errors?.salesCopy ? true : undefined}
               />
               {errors?.salesCopy && (
                 <p className="text-sm text-destructive">{errors.salesCopy}</p>
               )}
-              <p className="text-xs text-muted-foreground">
-                Markdown. Shown on the public course page — you can refine it
-                later in the course editor.
-              </p>
             </div>
 
             {/* Category */}

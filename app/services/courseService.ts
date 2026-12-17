@@ -185,12 +185,6 @@ export function getLessonCountForCourse(courseId: number) {
   return count?.count ?? 0;
 }
 
-function assertNonEmptySalesCopy(salesCopy: string) {
-  if (salesCopy.trim().length === 0) {
-    throw new Error("Sales copy cannot be empty");
-  }
-}
-
 export function createCourse(
   title: string,
   slug: string,
@@ -200,8 +194,6 @@ export function createCourse(
   categoryId: number,
   coverImageUrl: string | null
 ) {
-  assertNonEmptySalesCopy(salesCopy);
-
   return db
     .insert(courses)
     .values({
@@ -237,8 +229,6 @@ export function updateCourseStatus(id: number, status: CourseStatus) {
 }
 
 export function updateCourseSalesCopy(id: number, salesCopy: string) {
-  assertNonEmptySalesCopy(salesCopy);
-
   return db
     .update(courses)
     .set({ salesCopy, updatedAt: new Date().toISOString() })
