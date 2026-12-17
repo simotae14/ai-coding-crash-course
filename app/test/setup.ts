@@ -5,6 +5,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 import * as schema from "~/db/schema";
 
+// ─── Test Database ───
+// Services import the shared `db` singleton, so tests substitute a database by
+// mocking `~/db` with a getter (keeps the binding live across beforeEach) and
+// importing the module under test AFTER the mock. Import it first and the service
+// silently captures the real database. See any services/*.test.ts for the shape.
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const migrationsFolder = path.resolve(__dirname, "../../drizzle");

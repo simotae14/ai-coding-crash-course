@@ -1,6 +1,12 @@
 import { marked, Renderer } from "marked";
 import { type Highlighter, createHighlighter } from "shiki";
 
+// ─── Markdown Rendering ───
+// For trusted input only: lesson content and sales copy, both written by
+// instructors. Raw HTML passes through untouched, so rendering anything a student
+// wrote with this is stored XSS. Student comments go through renderComment
+// (~/lib/comment-markdown.server), which escapes what this lets through.
+
 let highlighter: Highlighter | null = null;
 
 async function getHighlighter(): Promise<Highlighter> {

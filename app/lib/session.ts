@@ -1,5 +1,11 @@
 import { createCookieSessionStorage } from "react-router";
 
+// ─── Session ───
+// There is no password authentication. The cookie session stores a `userId` and an
+// optional `devCountry` override, both set from the DevUI panel
+// (components/dev-ui.tsx → routes/api.switch-user.ts, api.set-dev-country.ts).
+// A 401 reading "Select a user from the DevUI panel" means no userId is set.
+
 const sessionStorage = createCookieSessionStorage({
   cookie: {
     name: "cadence_session",
