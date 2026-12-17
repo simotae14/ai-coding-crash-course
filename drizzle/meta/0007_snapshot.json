@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "13e55a7d-ff7b-4c56-9600-d83e9f137a77",
-  "prevId": "9bb7294d-c5a4-455a-ae0d-a7a017435115",
+  "id": "23e2d8c7-f774-4057-b224-a83ee896b24f",
+  "prevId": "6741f4d0-9059-40bb-b96a-2c8f23e13d9f",
   "tables": {
     "categories": {
       "name": "categories",
@@ -1461,7 +1461,9 @@
   "_meta": {
     "schemas": {},
     "tables": {},
-    "columns": {}
+    "columns": {
+      "\"purchases\".\"price_paid\"": "\"purchases\".\"amount_paid\""
+    }
   },
   "internal": {
     "indexes": {}
