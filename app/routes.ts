@@ -5,6 +5,9 @@ import {
   layout,
 } from "@react-router/dev/routes";
 
+// Routing is config-based, not file-based: a new page needs its module in
+// app/routes/ AND an entry here. Most pages sit inside the layout.app.tsx layout.
+
 export default [
   index("routes/home.tsx"),
   layout("routes/layout.app.tsx", [

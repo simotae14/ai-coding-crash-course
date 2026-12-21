@@ -15,6 +15,10 @@ import { checkPppAccess } from "~/lib/ppp";
 // signed-out and unenrolled visitors rather than erroring. The require* wrappers
 // are built on it for the routes that should just reject.
 //
+// Loaders and actions are authorised independently: a guard in a loader does not
+// protect the action on the same route, so every mutating action calls its own
+// require* guard.
+//
 // Uses positional parameters (project convention).
 
 export type Access = {
