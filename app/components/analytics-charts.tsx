@@ -30,8 +30,23 @@ function formatPeriod(period: string, unit: BucketUnit) {
   });
 }
 
-function periodTooltipLabel(period: string, unit: BucketUnit) {
-  return unit === "week" ? `Week of ${formatPeriod(period, unit)}` : formatPeriod(period, unit);
+/** Shared x-axis settings: one tick per period, labelled by its unit. */
+function periodAxisProps(unit: BucketUnit) {
+  return {
+    dataKey: "period",
+    tickLine: false,
+    axisLine: false,
+    minTickGap: 16,
+    tickFormatter: (period: string) => formatPeriod(period, unit),
+  };
+}
+
+/** Tooltip title for the hovered period, e.g. "Week of Jun 22". */
+function periodLabelFormatter(unit: BucketUnit) {
+  return (_label: unknown, payload: readonly { payload?: { period?: string } }[]) => {
+    const period = String(payload[0]?.payload?.period);
+    return unit === "week" ? `Week of ${formatPeriod(period, unit)}` : formatPeriod(period, unit);
+  };
 }
 
 const revenueConfig = {
@@ -57,13 +72,7 @@ export function RevenueChart({
         <ChartContainer config={revenueConfig} className="h-64 w-full">
           <BarChart data={data} accessibilityLayer>
             <CartesianGrid vertical={false} />
-            <XAxis
-              dataKey="period"
-              tickLine={false}
-              axisLine={false}
-              minTickGap={16}
-              tickFormatter={(period: string) => formatPeriod(period, unit)}
-            />
+            <XAxis {...periodAxisProps(unit)} />
             <YAxis
               tickLine={false}
               axisLine={false}
@@ -73,9 +82,7 @@ export function RevenueChart({
             <ChartTooltip
               content={
                 <ChartTooltipContent
-                  labelFormatter={(_, payload) =>
-                    periodTooltipLabel(String(payload[0]?.payload.period), unit)
-                  }
+                  labelFormatter={periodLabelFormatter(unit)}
                   formatter={(value, name) => (
                     <div className="flex w-full justify-between gap-4">
                       <span className="text-muted-foreground">
@@ -114,20 +121,12 @@ export function EnrollmentChart({
         <ChartContainer config={enrollmentConfig} className="h-64 w-full">
           <BarChart data={data} accessibilityLayer>
             <CartesianGrid vertical={false} />
-            <XAxis
-              dataKey="period"
-              tickLine={false}
-              axisLine={false}
-              minTickGap={16}
-              tickFormatter={(period: string) => formatPeriod(period, unit)}
-            />
+            <XAxis {...periodAxisProps(unit)} />
             <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} />
             <ChartTooltip
               content={
                 <ChartTooltipContent
-                  labelFormatter={(_, payload) =>
-                    periodTooltipLabel(String(payload[0]?.payload.period), unit)
-                  }
+                  labelFormatter={periodLabelFormatter(unit)}
                 />
               }
             />

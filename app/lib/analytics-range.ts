@@ -19,6 +19,13 @@ export const ANALYTICS_RANGE_LABELS: Record<AnalyticsRange, string> = {
   all: "All time",
 };
 
+/** How the comparison names the period before each range. All-time has none. */
+export const PREVIOUS_PERIOD_LABELS: Record<Exclude<AnalyticsRange, "all">, string> = {
+  "7d": "previous 7 days",
+  "30d": "previous 30 days",
+  "90d": "previous 90 days",
+};
+
 export const ANALYTICS_RANGE_SHORT_LABELS: Record<AnalyticsRange, string> = {
   "7d": "7d",
   "30d": "30d",

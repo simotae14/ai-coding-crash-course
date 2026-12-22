@@ -1,5 +1,5 @@
 import { and, eq, gte, lt, sql, type SQL } from "drizzle-orm";
-import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { db } from "~/db";
 import { courseRatings, courses, enrollments, purchases } from "~/db/schema";
 import { getUnansweredQuestions } from "~/services/commentService";
@@ -26,20 +26,54 @@ function inWindow(column: SQLiteColumn, window: TimeWindow): SQL | undefined {
   );
 }
 
-function earningsIn(instructorId: number, window: TimeWindow) {
-  const row = db
-    .select({ gross: sql<number>`coalesce(sum(${purchases.amountPaid}), 0)` })
-    .from(purchases)
-    .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        eq(courses.instructorId, instructorId),
-        inWindow(purchases.createdAt, window)
-      )
-    )
-    .get();
+// The two event streams the overview totals and charts: sales (summing the
+// amount paid, by purchase date) and enrollments (counted, by enrollment date).
+const SALES: EventStream = {
+  table: purchases,
+  courseId: purchases.courseId,
+  at: purchases.createdAt,
+  total: sql<number>`coalesce(sum(${purchases.amountPaid}), 0)`,
+};
+const ENROLLMENTS: EventStream = {
+  table: enrollments,
+  courseId: enrollments.courseId,
+  at: enrollments.enrolledAt,
+  total: sql<number>`count(*)`,
+};
+type EventStream = {
+  table: SQLiteTable;
+  courseId: SQLiteColumn;
+  at: SQLiteColumn;
+  total: SQL<number>;
+};
 
-  const gross = row?.gross ?? 0;
+/** Keeps the stream to the instructor's courses inside the window. */
+function inScope(stream: EventStream, instructorId: number, window: TimeWindow) {
+  return and(eq(courses.instructorId, instructorId), inWindow(stream.at, window));
+}
+
+function totalIn(stream: EventStream, instructorId: number, window: TimeWindow) {
+  const row = db
+    .select({ total: stream.total })
+    .from(stream.table)
+    .innerJoin(courses, eq(stream.courseId, courses.id))
+    .where(inScope(stream, instructorId, window))
+    .get();
+  return row?.total ?? 0;
+}
+
+/** Runs a metric over the period before the range; null for all-time. */
+function forPreviousPeriod<T>(
+  range: AnalyticsRange,
+  now: Date,
+  metric: (window: TimeWindow) => T
+): T | null {
+  const window = previousRangeWindow(range, now);
+  return window ? metric(window) : null;
+}
+
+function earningsIn(instructorId: number, window: TimeWindow) {
+  const gross = totalIn(SALES, instructorId, window);
   return { gross, net: netFromGross(gross) };
 }
 
@@ -58,23 +92,7 @@ export function getPreviousEarnings(
   range: AnalyticsRange,
   now: Date
 ) {
-  const window = previousRangeWindow(range, now);
-  return window ? earningsIn(instructorId, window) : null;
-}
-
-function enrollmentsIn(instructorId: number, window: TimeWindow) {
-  const row = db
-    .select({ count: sql<number>`count(*)` })
-    .from(enrollments)
-    .innerJoin(courses, eq(enrollments.courseId, courses.id))
-    .where(
-      and(
-        eq(courses.instructorId, instructorId),
-        inWindow(enrollments.enrolledAt, window)
-      )
-    )
-    .get();
-  return row?.count ?? 0;
+  return forPreviousPeriod(range, now, (window) => earningsIn(instructorId, window));
 }
 
 /** Enrollments in the instructor's courses made inside the range. */
@@ -83,7 +101,7 @@ export function getEnrollmentCount(
   range: AnalyticsRange,
   now: Date
 ) {
-  return enrollmentsIn(instructorId, rangeWindow(range, now));
+  return totalIn(ENROLLMENTS, instructorId, rangeWindow(range, now));
 }
 
 /** Enrollments for the period before the range, or null for all-time. */
@@ -92,19 +110,31 @@ export function getPreviousEnrollmentCount(
   range: AnalyticsRange,
   now: Date
 ) {
-  const window = previousRangeWindow(range, now);
-  return window ? enrollmentsIn(instructorId, window) : null;
+  return forPreviousPeriod(range, now, (window) =>
+    totalIn(ENROLLMENTS, instructorId, window)
+  );
 }
 
 /**
- * Spreads per-day totals over the range's chart periods, zero-filling gaps.
- * `days` must be sorted by day.
+ * The stream's totals per chart period across the range, zero-filling gaps.
+ * Totals are summed per UTC day in SQL, then folded into weeks or months.
  */
-function toPeriods(
+function seriesFor(
+  stream: EventStream,
+  instructorId: number,
   range: AnalyticsRange,
-  now: Date,
-  days: { day: string; total: number }[]
+  now: Date
 ) {
+  const day = sql<string>`substr(${stream.at}, 1, 10)`;
+  const days = db
+    .select({ day, total: stream.total })
+    .from(stream.table)
+    .innerJoin(courses, eq(stream.courseId, courses.id))
+    .where(inScope(stream, instructorId, rangeWindow(range, now)))
+    .groupBy(day)
+    .orderBy(day)
+    .all();
+
   const unit = bucketUnit(range);
   const totals = new Map<string, number>();
   for (const { day, total } of days) {
@@ -123,22 +153,7 @@ export function getRevenueSeries(
   range: AnalyticsRange,
   now: Date
 ) {
-  const day = sql<string>`substr(${purchases.createdAt}, 1, 10)`;
-  const days = db
-    .select({ day, total: sql<number>`sum(${purchases.amountPaid})` })
-    .from(purchases)
-    .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        eq(courses.instructorId, instructorId),
-        inWindow(purchases.createdAt, rangeWindow(range, now))
-      )
-    )
-    .groupBy(day)
-    .orderBy(day)
-    .all();
-
-  return toPeriods(range, now, days).map(({ period, total }) => ({
+  return seriesFor(SALES, instructorId, range, now).map(({ period, total }) => ({
     period,
     gross: total,
     net: netFromGross(total),
@@ -151,22 +166,7 @@ export function getEnrollmentSeries(
   range: AnalyticsRange,
   now: Date
 ) {
-  const day = sql<string>`substr(${enrollments.enrolledAt}, 1, 10)`;
-  const days = db
-    .select({ day, total: sql<number>`count(*)` })
-    .from(enrollments)
-    .innerJoin(courses, eq(enrollments.courseId, courses.id))
-    .where(
-      and(
-        eq(courses.instructorId, instructorId),
-        inWindow(enrollments.enrolledAt, rangeWindow(range, now))
-      )
-    )
-    .groupBy(day)
-    .orderBy(day)
-    .all();
-
-  return toPeriods(range, now, days).map(({ period, total }) => ({
+  return seriesFor(ENROLLMENTS, instructorId, range, now).map(({ period, total }) => ({
     period,
     enrollments: total,
   }));

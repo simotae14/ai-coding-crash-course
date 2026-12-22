@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
+import type { AnalyticsRange } from "~/lib/analytics-range";
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
@@ -209,6 +210,20 @@ describe("analyticsService", () => {
       expect(getPreviousEarnings(base.instructor.id, "90d", NOW)?.gross).toBe(200);
     });
 
+    it("splits 30d and 90d at their exact boundaries", () => {
+      // NOW minus exactly 30, 60, 90 and 180 days.
+      addPurchase(base.course.id, 1, "2026-05-31T12:00:00.000Z"); // current 30d (start)
+      addPurchase(base.course.id, 2, "2026-05-01T12:00:00.000Z"); // start of previous 30d
+      addPurchase(base.course.id, 4, "2026-04-01T12:00:00.000Z"); // current 90d (start)
+      addPurchase(base.course.id, 8, "2026-01-01T12:00:00.000Z"); // start of previous 90d
+      addPurchase(base.course.id, 16, "2026-01-01T11:59:59.999Z"); // just before it
+
+      expect(getEarnings(base.instructor.id, "30d", NOW).gross).toBe(1);
+      expect(getPreviousEarnings(base.instructor.id, "30d", NOW)?.gross).toBe(2);
+      expect(getEarnings(base.instructor.id, "90d", NOW).gross).toBe(7);
+      expect(getPreviousEarnings(base.instructor.id, "90d", NOW)?.gross).toBe(8);
+    });
+
     it("has no previous period for all-time", () => {
       addPurchase(base.course.id, 100, daysAgo(400));
 
@@ -289,6 +304,7 @@ describe("analyticsService", () => {
       const series = getRevenueSeries(base.instructor.id, "30d", NOW);
       expect(series).toHaveLength(31);
       expect(series[0]).toEqual({ period: "2026-05-31", gross: 100, net: 80 });
+      expect(series[15]).toEqual({ period: "2026-06-15", gross: 0, net: 0 });
       expect(series[30]).toEqual({ period: "2026-06-30", gross: 0, net: 0 });
     });
 
@@ -353,6 +369,17 @@ describe("analyticsService", () => {
       ]);
     });
 
+    it("buckets 90d by week starting on Monday, zero-filled", () => {
+      addEnrollment(base.course.id, "2026-04-05T10:00:00.000Z"); // Sunday, week of 03-30
+      addEnrollment(base.course.id, "2026-06-29T10:00:00.000Z"); // Monday
+
+      const series = getEnrollmentSeries(base.instructor.id, "90d", NOW);
+      expect(series).toHaveLength(14);
+      expect(series[0]).toEqual({ period: "2026-03-30", enrollments: 1 });
+      expect(series[6]).toEqual({ period: "2026-05-11", enrollments: 0 });
+      expect(series[13]).toEqual({ period: "2026-06-29", enrollments: 1 });
+    });
+
     it("buckets all-time by month from the first enrollment", () => {
       addEnrollment(base.course.id, "2026-04-10T10:00:00.000Z");
       addEnrollment(base.course.id, "2026-06-10T10:00:00.000Z");
@@ -410,7 +437,7 @@ describe("analyticsService", () => {
         .get();
     }
 
-    function rowFor(courseId: number, range: "7d" | "30d" | "all" = "30d") {
+    function rowFor(courseId: number, range: AnalyticsRange = "30d") {
       return getCourseBreakdown(base.instructor.id, range, NOW).find(
         (row) => row.courseId === courseId
       );

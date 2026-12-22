@@ -5,6 +5,7 @@ import {
   ANALYTICS_RANGES,
   ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGE_SHORT_LABELS,
+  PREVIOUS_PERIOD_LABELS,
   bucketUnit,
   parseAnalyticsRange,
   type AnalyticsRange,
@@ -130,8 +131,8 @@ function describeChange(
   previous: number | null,
   range: AnalyticsRange
 ): { text: string; trend: "up" | "down" | "flat" } | null {
-  if (previous === null) return null;
-  const against = `previous ${ANALYTICS_RANGE_LABELS[range].replace("Last ", "")}`;
+  if (previous === null || range === "all") return null;
+  const against = PREVIOUS_PERIOD_LABELS[range];
   const trend = current > previous ? "up" : current < previous ? "down" : "flat";
   if (previous === 0) {
     return { text: trend === "flat" ? `No change vs ${against}` : `Up from 0 in ${against}`, trend };
@@ -290,14 +291,22 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                   ratings and questions are all-time. Select a course to see its deep dive.
                 </CardDescription>
               </div>
-              <Link
-                to="/instructor/questions"
-                className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium hover:text-primary"
-              >
-                <MessageCircleQuestion className="size-4" />
-                {overview.unansweredQuestions} unanswered{" "}
-                {overview.unansweredQuestions === 1 ? "question" : "questions"}
-              </Link>
+              <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm">
+                <Link
+                  to="/instructor/questions"
+                  className="inline-flex items-center gap-1.5 font-medium hover:text-primary"
+                >
+                  <MessageCircleQuestion className="size-4" />
+                  {overview.unansweredQuestions} unanswered{" "}
+                  {overview.unansweredQuestions === 1 ? "question" : "questions"}
+                </Link>
+                {/* The queue has no instructor filter, so admins see every course there. */}
+                {isAdmin && (
+                  <span className="text-xs text-muted-foreground">
+                    The queue lists every instructor's questions
+                  </span>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="overflow-x-auto">
               <table className="w-full text-sm">
