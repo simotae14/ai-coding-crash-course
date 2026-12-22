@@ -5,15 +5,26 @@ import {
   ANALYTICS_RANGES,
   ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGE_SHORT_LABELS,
+  bucketUnit,
   parseAnalyticsRange,
+  type AnalyticsRange,
 } from "~/lib/analytics-range";
 import { INSTRUCTOR_REVENUE_SHARE } from "~/lib/revenue";
-import { getEarnings } from "~/services/analyticsService";
+import {
+  getCourseBreakdown,
+  getEarnings,
+  getEnrollmentCount,
+  getEnrollmentSeries,
+  getPreviousEarnings,
+  getPreviousEnrollmentCount,
+  getRevenueSeries,
+} from "~/services/analyticsService";
 import { getCoursesByInstructor } from "~/services/courseService";
 import { getUsersByRole } from "~/services/userService";
 import { UserRole } from "~/db/schema";
 import { cn, formatUsd } from "~/lib/utils";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { EnrollmentChart, RevenueChart } from "~/components/analytics-charts";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
@@ -23,7 +34,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
-import { AlertTriangle, BarChart3, GraduationCap, Plus, UserSearch } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  GraduationCap,
+  MessageCircleQuestion,
+  Plus,
+  Star,
+  UserSearch,
+} from "lucide-react";
 
 // ─── Instructor Analytics ───
 // All view state lives in search params: `range`, `courseId`, and `instructorId`
@@ -55,10 +74,15 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     return { isAdmin, instructors, range, instructorId, overview: null };
   }
 
+  const now = new Date();
+  const breakdown = new Map(
+    getCourseBreakdown(instructorId, range, now).map((row) => [row.courseId, row])
+  );
   const courses = getCoursesByInstructor(instructorId).map(({ id, title, status }) => ({
     id,
     title,
     status,
+    stats: breakdown.get(id),
   }));
 
   let selectedCourse: (typeof courses)[number] | null = null;
@@ -83,9 +107,37 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     overview: {
       courses,
       selectedCourse,
-      earnings: getEarnings(instructorId, range, new Date()),
+      earnings: getEarnings(instructorId, range, now),
+      previousEarnings: getPreviousEarnings(instructorId, range, now),
+      enrollments: getEnrollmentCount(instructorId, range, now),
+      previousEnrollments: getPreviousEnrollmentCount(instructorId, range, now),
+      revenueSeries: getRevenueSeries(instructorId, range, now),
+      enrollmentSeries: getEnrollmentSeries(instructorId, range, now),
+      unansweredQuestions: [...breakdown.values()].reduce(
+        (total, row) => total + row.unansweredQuestions,
+        0
+      ),
     },
   };
+}
+
+/**
+ * "+12% vs previous 30 days". Null for all-time, which has no previous period.
+ * A previous total of zero has no meaningful percentage, so it says so in words.
+ */
+function describeChange(
+  current: number,
+  previous: number | null,
+  range: AnalyticsRange
+): { text: string; trend: "up" | "down" | "flat" } | null {
+  if (previous === null) return null;
+  const against = `previous ${ANALYTICS_RANGE_LABELS[range].replace("Last ", "")}`;
+  const trend = current > previous ? "up" : current < previous ? "down" : "flat";
+  if (previous === 0) {
+    return { text: trend === "flat" ? `No change vs ${against}` : `Up from 0 in ${against}`, trend };
+  }
+  const percent = Math.round(((current - previous) / previous) * 100);
+  return { text: `${percent > 0 ? "+" : ""}${percent}% vs ${against}`, trend };
 }
 
 /** Builds a `?query` from the current params with some keys set or removed. */
@@ -195,30 +247,70 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
         />
       ) : (
         <div className="space-y-8">
-          <div className="grid gap-6 sm:grid-cols-2">
+          <div className="grid gap-6 sm:grid-cols-3">
             <MetricCard
               title="Net earnings"
               value={formatUsd(overview.earnings.net)}
               description={`Your ${Math.round(INSTRUCTOR_REVENUE_SHARE * 100)}% share · ${ANALYTICS_RANGE_LABELS[range]}`}
+              change={describeChange(
+                overview.earnings.net,
+                overview.previousEarnings?.net ?? null,
+                range
+              )}
             />
             <MetricCard
               title="Gross revenue"
               value={formatUsd(overview.earnings.gross)}
               description={`Total paid by buyers · ${ANALYTICS_RANGE_LABELS[range]}`}
+              change={describeChange(
+                overview.earnings.gross,
+                overview.previousEarnings?.gross ?? null,
+                range
+              )}
+            />
+            <MetricCard
+              title="Enrollments"
+              value={overview.enrollments.toLocaleString("en-US")}
+              description={`New students · ${ANALYTICS_RANGE_LABELS[range]}`}
+              change={describeChange(overview.enrollments, overview.previousEnrollments, range)}
             />
           </div>
 
+          <div className="grid gap-6 lg:grid-cols-2">
+            <RevenueChart data={overview.revenueSeries} unit={bucketUnit(range)} />
+            <EnrollmentChart data={overview.enrollmentSeries} unit={bucketUnit(range)} />
+          </div>
+
           <Card>
-            <CardHeader>
-              <CardTitle>Courses</CardTitle>
-              <CardDescription>Select a course to see its deep dive.</CardDescription>
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div>
+                <CardTitle>Courses</CardTitle>
+                <CardDescription>
+                  Revenue, buyers and students for {ANALYTICS_RANGE_LABELS[range].toLowerCase()};
+                  ratings and questions are all-time. Select a course to see its deep dive.
+                </CardDescription>
+              </div>
+              <Link
+                to="/instructor/questions"
+                className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium hover:text-primary"
+              >
+                <MessageCircleQuestion className="size-4" />
+                {overview.unansweredQuestions} unanswered{" "}
+                {overview.unansweredQuestions === 1 ? "question" : "questions"}
+              </Link>
             </CardHeader>
-            <CardContent>
+            <CardContent className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b text-left text-muted-foreground">
-                    <th className="py-2 font-medium">Course</th>
-                    <th className="py-2 font-medium">Status</th>
+                    <th className="py-2 pr-4 font-medium">Course</th>
+                    <th className="py-2 pr-4 font-medium">Status</th>
+                    <th className="py-2 pr-4 text-right font-medium">Gross</th>
+                    <th className="py-2 pr-4 text-right font-medium">Net</th>
+                    <th className="py-2 pr-4 text-right font-medium">Buyers</th>
+                    <th className="py-2 pr-4 text-right font-medium">Students</th>
+                    <th className="py-2 pr-4 text-right font-medium">Rating</th>
+                    <th className="py-2 text-right font-medium">Unanswered</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -235,7 +327,7 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                           selected && "bg-muted"
                         )}
                       >
-                        <td className="py-3">
+                        <td className="py-3 pr-4">
                           <Link
                             to={to}
                             preventScrollReset
@@ -245,8 +337,36 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                             {course.title}
                           </Link>
                         </td>
-                        <td className="py-3">
+                        <td className="py-3 pr-4">
                           <CourseStatusBadge status={course.status} />
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {formatUsd(course.stats?.gross ?? 0)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {formatUsd(course.stats?.net ?? 0)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {course.stats?.buyers ?? 0}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {course.stats?.students ?? 0}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {course.stats?.averageRating == null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1">
+                              <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                              {course.stats.averageRating.toFixed(1)}
+                              <span className="text-muted-foreground">
+                                ({course.stats.ratingCount})
+                              </span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 text-right tabular-nums">
+                          {course.stats?.unansweredQuestions ?? 0}
                         </td>
                       </tr>
                     );
@@ -289,10 +409,12 @@ function MetricCard({
   title,
   value,
   description,
+  change,
 }: {
   title: string;
   value: string;
   description: string;
+  change: ReturnType<typeof describeChange>;
 }) {
   return (
     <Card>
@@ -300,7 +422,20 @@ function MetricCard({
         <CardDescription>{title}</CardDescription>
         <CardTitle className="text-3xl">{value}</CardTitle>
       </CardHeader>
-      <CardContent className="text-xs text-muted-foreground">{description}</CardContent>
+      <CardContent className="space-y-1 text-xs text-muted-foreground">
+        {change && (
+          <p
+            className={cn(
+              "font-medium",
+              change.trend === "up" && "text-emerald-600",
+              change.trend === "down" && "text-red-600"
+            )}
+          >
+            {change.text}
+          </p>
+        )}
+        <p>{description}</p>
+      </CardContent>
     </Card>
   );
 }
