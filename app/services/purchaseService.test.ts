@@ -50,6 +50,45 @@ describe("purchaseService", () => {
     });
   });
 
+  // ─── List Price ───
+
+  describe("list price", () => {
+    function setCoursePrice(price: number) {
+      testDb
+        .update(schema.courses)
+        .set({ price })
+        .where(eq(schema.courses.id, base.course.id))
+        .run();
+    }
+
+    it("records the course list price on an individual PPP purchase", () => {
+      setCoursePrice(4999);
+      const purchase = createPurchase(base.user.id, base.course.id, 2500, "IN");
+      expect(purchase.listPrice).toBe(4999);
+      expect(purchase.amountPaid).toBe(2500);
+    });
+
+    it("records the list price per seat on a team purchase", () => {
+      setCoursePrice(4999);
+      const { purchase } = createTeamPurchase(
+        base.user.id,
+        base.course.id,
+        7500,
+        "IN",
+        3
+      );
+      expect(purchase.listPrice).toBe(4999);
+      expect(purchase.amountPaid).toBe(7500);
+    });
+
+    it("keeps the list price from checkout when the course price changes later", () => {
+      setCoursePrice(4999);
+      createPurchase(base.user.id, base.course.id, 4999, "US");
+      setCoursePrice(9999);
+      expect(findPurchase(base.user.id, base.course.id)!.listPrice).toBe(4999);
+    });
+  });
+
   // ─── Find Purchase ───
 
   describe("findPurchase", () => {

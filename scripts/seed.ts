@@ -1788,6 +1788,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: students[0].id, // Emma — bought course 1 individually
       courseId: course1.id,
       amountPaid: 4999,
+      listPrice: course1.price,
       country: "US",
       createdAt: daysAgo(50),
     })
@@ -1799,6 +1800,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: students[0].id, // Emma — bought course 2 individually
       courseId: course2.id,
       amountPaid: 5999,
+      listPrice: course2.price,
       country: "US",
       createdAt: daysAgo(40),
     })
@@ -1809,6 +1811,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: students[1].id, // James — bought course 1 with PPP discount (India)
       courseId: course1.id,
       amountPaid: 2500,
+      listPrice: course1.price,
       country: "IN",
       createdAt: daysAgo(45),
     })
@@ -1819,6 +1822,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: students[2].id, // Olivia — bought course 1 individually
       courseId: course1.id,
       amountPaid: 4999,
+      listPrice: course1.price,
       country: "US",
       createdAt: daysAgo(35),
     })
@@ -1829,6 +1833,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: students[4].id, // Sophia — bought course 1 individually
       courseId: course1.id,
       amountPaid: 4999,
+      listPrice: course1.price,
       country: "US",
       createdAt: daysAgo(15),
     })
@@ -1861,6 +1866,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       userId: bossy.id,
       courseId: course2.id,
       amountPaid: 5999 * 5,
+      listPrice: course2.price,
       country: "US",
       createdAt: daysAgo(30),
     })

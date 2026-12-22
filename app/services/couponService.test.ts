@@ -38,6 +38,7 @@ function setupTeamAndPurchase(country: string | null = "US") {
       userId: base.user.id,
       courseId: base.course.id,
       amountPaid: 10000,
+      listPrice: 10000,
       country,
     })
     .returning()
@@ -149,6 +150,7 @@ describe("couponService", () => {
           userId: base.user.id,
           courseId: course2.id,
           amountPaid: 5000,
+          listPrice: 5000,
           country: "US",
         })
         .returning()

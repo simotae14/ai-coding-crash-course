@@ -224,6 +224,10 @@ export const purchases = sqliteTable(
       .notNull()
       .references(() => courses.id),
     amountPaid: integer("amount_paid").notNull(),
+    // The course's list price per seat at checkout, in cents. PPP loss is
+    // listPrice × seats − amountPaid. Rows that predate the column were
+    // backfilled with the course price at migration time — an approximation.
+    listPrice: integer("list_price").notNull(),
     country: text("country"),
     createdAt: text("created_at")
       .notNull()
