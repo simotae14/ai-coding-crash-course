@@ -1,6 +1,7 @@
 import { eq, and } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, purchases } from "~/db/schema";
+import { purchases } from "~/db/schema";
+import { getCourseById } from "./courseService";
 import { getOrCreateTeamForUser } from "./teamService";
 import { generateCoupons } from "./couponService";
 
@@ -14,11 +15,7 @@ export function createPurchase(
   amountPaid: number,
   country: string | null
 ) {
-  const course = db
-    .select({ price: courses.price })
-    .from(courses)
-    .where(eq(courses.id, courseId))
-    .get();
+  const course = getCourseById(courseId);
   if (!course) throw new Error(`Course ${courseId} not found`);
 
   return db

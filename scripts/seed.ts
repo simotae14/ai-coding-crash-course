@@ -27,10 +27,11 @@ const db = drizzle(sqlite, { schema });
 
 // ─── Helpers ───
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A timestamp `n` days before now. Fractional days are allowed. */
 function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString();
+  return new Date(Date.now() - n * DAY_MS).toISOString();
 }
 
 function slugify(title: string): string {
@@ -1967,12 +1968,7 @@ You've completed the Building REST APIs course. You now have the skills to build
 // Everything random comes from a seeded generator, so every run produces the
 // same data relative to the day it runs.
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** A timestamp `days` (fractional) before now. */
-function ago(days: number): string {
-  return new Date(Date.now() - days * DAY_MS).toISOString();
-}
+type Rng = ReturnType<typeof createRandom>;
 
 /** mulberry32 — small, fast, deterministic. Not for anything but seed data. */
 function createRandom(seed: number) {
@@ -2104,11 +2100,7 @@ type CourseSpec = {
   modules: { title: string; lessons: string[] }[];
 };
 
-function insertCourse(
-  db: Db,
-  rng: ReturnType<typeof createRandom>,
-  spec: CourseSpec
-) {
+function insertCourse(db: Db, rng: Rng, spec: CourseSpec) {
   const [course] = db
     .insert(schema.courses)
     .values({
@@ -2175,7 +2167,7 @@ type SellableCourse = {
  */
 function simulateProgress(
   db: Db,
-  rng: ReturnType<typeof createRandom>,
+  rng: Rng,
   userId: number,
   target: SellableCourse,
   enrolledDaysAgo: number
@@ -2222,7 +2214,7 @@ function simulateProgress(
       continue;
     }
 
-    const completedAt = ago(day);
+    const completedAt = daysAgo(day);
     db.insert(schema.lessonProgress)
       .values({
         userId,
@@ -2239,7 +2231,7 @@ function simulateProgress(
           userId,
           lessonId: lessonIds[i],
           status: LessonProgressStatus.Completed,
-          completedAt: ago(Math.max(0, day - 0.001)),
+          completedAt: daysAgo(Math.max(0, day - 0.001)),
         })
         .run();
       duplicateRows++;
@@ -2442,8 +2434,9 @@ function seedAnalyticsData(
       .values({
         userId,
         courseId: target.course.id,
-        enrolledAt: ago(enrolledDaysAgo),
-        completedAt: completedDaysAgo === null ? null : ago(completedDaysAgo),
+        enrolledAt: daysAgo(enrolledDaysAgo),
+        completedAt:
+          completedDaysAgo === null ? null : daysAgo(completedDaysAgo),
       })
       .run();
     enrolled.add(key(userId, target.course.id));
@@ -2507,7 +2500,7 @@ function seedAnalyticsData(
 
     const [team] = db
       .insert(schema.teams)
-      .values({ createdAt: ago(firstOrder) })
+      .values({ createdAt: daysAgo(firstOrder) })
       .returning()
       .all();
     db.insert(schema.teamMembers)
@@ -2515,7 +2508,7 @@ function seedAnalyticsData(
         teamId: team.id,
         userId: plan.lead.user.id,
         role: TeamMemberRole.Admin,
-        createdAt: ago(firstOrder),
+        createdAt: daysAgo(firstOrder),
       })
       .run();
     teamCount++;
@@ -2529,7 +2522,7 @@ function seedAnalyticsData(
           amountPaid: pricePaid(order.target, plan.country) * order.seats,
           listPrice: order.target.course.price,
           country: plan.country,
-          createdAt: ago(order.daysAgo),
+          createdAt: daysAgo(order.daysAgo),
         })
         .returning()
         .all();
@@ -2562,8 +2555,9 @@ function seedAnalyticsData(
             code: `TEAM-${order.target.course.id}-${purchase.id}-${(rng.next() * 0xffffff) >>> 0}`.toUpperCase(),
             purchaseId: purchase.id,
             redeemedByUserId: redeemer?.user.id ?? null,
-            redeemedAt: redeemedDaysAgo === null ? null : ago(redeemedDaysAgo),
-            createdAt: ago(order.daysAgo),
+            redeemedAt:
+              redeemedDaysAgo === null ? null : daysAgo(redeemedDaysAgo),
+            createdAt: daysAgo(order.daysAgo),
           })
           .run();
         couponCount++;
@@ -2623,7 +2617,7 @@ function seedAnalyticsData(
           amountPaid: pricePaid(plan.target, country),
           listPrice: plan.target.course.price,
           country,
-          createdAt: ago(purchasedDaysAgo),
+          createdAt: daysAgo(purchasedDaysAgo),
         })
         .run();
       purchaseCount++;
