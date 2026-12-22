@@ -12,13 +12,18 @@ import {
 } from "~/lib/analytics-range";
 import { INSTRUCTOR_REVENUE_SHARE } from "~/lib/revenue";
 import {
+  getBuyersAndStudents,
   getCourseBreakdown,
   getEarnings,
   getEnrollmentCount,
   getEnrollmentSeries,
   getPreviousEarnings,
+  getPppLoss,
   getPreviousEnrollmentCount,
+  getRevenueByCountry,
   getRevenueSeries,
+  getTopBuyers,
+  getUnusedTeamSeats,
 } from "~/services/analyticsService";
 import { getCoursesByInstructor } from "~/services/courseService";
 import { getUsersByRole } from "~/services/userService";
@@ -26,6 +31,13 @@ import { UserRole } from "~/db/schema";
 import { cn, formatUsd } from "~/lib/utils";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { EnrollmentChart, RevenueChart } from "~/components/analytics-charts";
+import {
+  BuyersAndStudentsCard,
+  PppLossCard,
+  RevenueByCountryTable,
+  TopBuyersTable,
+  UnusedTeamSeatsTable,
+} from "~/components/analytics-sections";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
@@ -100,6 +112,9 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     }
   }
 
+  // The buyer, PPP, country and team-seat sections follow the selected course.
+  const courseId = selectedCourse?.id ?? null;
+
   return {
     isAdmin,
     instructors,
@@ -118,6 +133,11 @@ export async function loader({ request, url }: Route.LoaderArgs) {
         (total, row) => total + row.unansweredQuestions,
         0
       ),
+      buyersAndStudents: getBuyersAndStudents(instructorId, range, now, courseId),
+      topBuyers: getTopBuyers(instructorId, range, now, courseId),
+      pppLoss: getPppLoss(instructorId, range, now, courseId),
+      revenueByCountry: getRevenueByCountry(instructorId, range, now, courseId),
+      unusedTeamSeats: getUnusedTeamSeats(instructorId, courseId),
     },
   };
 }
@@ -385,6 +405,8 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
             </CardContent>
           </Card>
 
+          <AudienceSections overview={overview} range={range} />
+
           {overview.selectedCourse && (
             <Card>
               <CardHeader className="flex flex-row items-start justify-between gap-4">
@@ -411,6 +433,29 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
         </div>
       )}
     </div>
+  );
+}
+
+type Overview = NonNullable<Route.ComponentProps["loaderData"]["overview"]>;
+
+/** Buyers, PPP, countries, top buyers and team seats, for the selected course if any. */
+function AudienceSections({ overview, range }: { overview: Overview; range: AnalyticsRange }) {
+  const rangeLabel = overview.selectedCourse
+    ? `${overview.selectedCourse.title} · ${ANALYTICS_RANGE_LABELS[range]}`
+    : ANALYTICS_RANGE_LABELS[range];
+  return (
+    <>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <BuyersAndStudentsCard data={overview.buyersAndStudents} rangeLabel={rangeLabel} />
+        <PppLossCard data={overview.pppLoss} rangeLabel={rangeLabel} />
+      </div>
+      <TopBuyersTable rows={overview.topBuyers} rangeLabel={rangeLabel} />
+      <RevenueByCountryTable rows={overview.revenueByCountry} rangeLabel={rangeLabel} />
+      <UnusedTeamSeatsTable
+        data={overview.unusedTeamSeats}
+        courseTitle={overview.selectedCourse?.title ?? null}
+      />
+    </>
   );
 }
 
