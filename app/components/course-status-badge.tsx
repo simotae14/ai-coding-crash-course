@@ -17,9 +17,8 @@ const STATUS_STYLES: Record<CourseStatus, { label: string; className: string }> 
   },
 };
 
-export function CourseStatusBadge({ status }: { status: string }) {
-  const style = STATUS_STYLES[status as CourseStatus];
-  if (!style) return null;
+export function CourseStatusBadge({ status }: { status: CourseStatus }) {
+  const style = STATUS_STYLES[status];
 
   return (
     <span

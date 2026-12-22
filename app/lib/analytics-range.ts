@@ -19,6 +19,13 @@ export const ANALYTICS_RANGE_LABELS: Record<AnalyticsRange, string> = {
   all: "All time",
 };
 
+export const ANALYTICS_RANGE_SHORT_LABELS: Record<AnalyticsRange, string> = {
+  "7d": "7d",
+  "30d": "30d",
+  "90d": "90d",
+  all: "All time",
+};
+
 /** Missing or unknown values fall back to the default range. */
 export function parseAnalyticsRange(value: string | null): AnalyticsRange {
   return ANALYTICS_RANGES.find((range) => range === value) ?? DEFAULT_ANALYTICS_RANGE;

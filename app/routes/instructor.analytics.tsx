@@ -4,14 +4,15 @@ import { requireInstructorOrAdmin, requireStaff } from "~/lib/access.server";
 import {
   ANALYTICS_RANGES,
   ANALYTICS_RANGE_LABELS,
+  ANALYTICS_RANGE_SHORT_LABELS,
   parseAnalyticsRange,
 } from "~/lib/analytics-range";
-import { INSTRUCTOR_REVENUE_SHARE, formatUsd } from "~/lib/revenue";
+import { INSTRUCTOR_REVENUE_SHARE } from "~/lib/revenue";
 import { getEarnings } from "~/services/analyticsService";
 import { getCoursesByInstructor } from "~/services/courseService";
 import { getUsersByRole } from "~/services/userService";
 import { UserRole } from "~/db/schema";
-import { cn } from "~/lib/utils";
+import { cn, formatUsd } from "~/lib/utils";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -159,7 +160,7 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {option === "all" ? "All time" : option}
+                {ANALYTICS_RANGE_SHORT_LABELS[option]}
               </Link>
             ))}
           </div>

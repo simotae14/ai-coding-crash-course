@@ -10,12 +10,3 @@ export const INSTRUCTOR_REVENUE_SHARE = 0.8;
 export function netFromGross(grossCents: number): number {
   return Math.floor(grossCents * INSTRUCTOR_REVENUE_SHARE);
 }
-
-const usdFormatter = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-
-export function formatUsd(cents: number): string {
-  return usdFormatter.format(cents / 100);
-}

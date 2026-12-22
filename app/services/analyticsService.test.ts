@@ -65,6 +65,7 @@ describe("analyticsService", () => {
   beforeEach(() => {
     testDb = createTestDb();
     base = seedBaseData(testDb);
+    courseCounter = 0;
   });
 
   describe("getEarnings", () => {
@@ -93,7 +94,8 @@ describe("analyticsService", () => {
     });
 
     it("includes a purchase made exactly at the start of the range", () => {
-      addPurchase(base.course.id, 500, daysAgo(7));
+      // NOW minus exactly 7 days, written out so it doesn't share rangeStart's maths.
+      addPurchase(base.course.id, 500, "2026-06-23T12:00:00.000Z");
 
       expect(getEarnings(base.instructor.id, "7d", NOW).gross).toBe(500);
     });
