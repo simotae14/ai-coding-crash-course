@@ -605,9 +605,9 @@ describe("analyticsService", () => {
       addPurchase(base.course.id, 6000, daysAgo(3), base.user.id, { listPrice: 10000, country: null });
 
       expect(getRevenueByCountry(base.instructor.id, "30d", NOW)).toEqual([
-        { country: "US", purchases: 1, gross: 10000, net: 8000, averageDiscountPercent: 0 },
-        { country: "IN", purchases: 2, gross: 8000, net: 6400, averageDiscountPercent: 60 },
-        { country: null, purchases: 1, gross: 6000, net: 4800, averageDiscountPercent: 40 },
+        { country: "US", purchases: 1, gross: 10000, net: 8000, averageDiscount: 0 },
+        { country: "IN", purchases: 2, gross: 8000, net: 6400, averageDiscount: 0.6 },
+        { country: null, purchases: 1, gross: 6000, net: 4800, averageDiscount: 0.4 },
       ]);
     });
 
@@ -615,7 +615,7 @@ describe("analyticsService", () => {
       addTeamPurchase(base.course.id, 25000, 5, daysAgo(1), { listPrice: 10000, country: "BR" });
 
       expect(getRevenueByCountry(base.instructor.id, "30d", NOW)).toEqual([
-        { country: "BR", purchases: 1, gross: 25000, net: 20000, averageDiscountPercent: 50 },
+        { country: "BR", purchases: 1, gross: 25000, net: 20000, averageDiscount: 0.5 },
       ]);
     });
 
@@ -734,6 +734,17 @@ describe("analyticsService", () => {
       expect(top[9].totalSpent).toBe(200);
       expect(getTopBuyers(base.instructor.id, "30d", NOW, second.id)).toEqual([
         expect.objectContaining({ userId: secondBuyer.id, totalSpent: 50 }),
+      ]);
+    });
+
+    it("includes a purchase exactly at the range start and nothing before it", () => {
+      const atStart = addStudent();
+      // NOW minus exactly 30 days, and one millisecond earlier.
+      addPurchase(base.course.id, 100, "2026-05-31T12:00:00.000Z", atStart.id);
+      addPurchase(base.course.id, 900, "2026-05-31T11:59:59.999Z", addStudent().id);
+
+      expect(getTopBuyers(base.instructor.id, "30d", NOW).map((row) => row.userId)).toEqual([
+        atStart.id,
       ]);
     });
 

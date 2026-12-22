@@ -54,9 +54,22 @@ type EventStream = {
   total: SQL<number>;
 };
 
-/** Keeps the stream to the instructor's courses inside the window. */
-function inScope(stream: EventStream, instructorId: number, window: TimeWindow) {
-  return and(eq(courses.instructorId, instructorId), inWindow(stream.at, window));
+/** The instructor's courses, or just the selected one. */
+function ownCourses(instructorId: number, courseId: number | null) {
+  return and(
+    eq(courses.instructorId, instructorId),
+    courseId === null ? undefined : eq(courses.id, courseId)
+  );
+}
+
+/** Keeps the stream to the instructor's courses (or one of them) inside the window. */
+function inScope(
+  stream: EventStream,
+  instructorId: number,
+  window: TimeWindow,
+  courseId: number | null = null
+) {
+  return and(ownCourses(instructorId, courseId), inWindow(stream.at, window));
 }
 
 function totalIn(stream: EventStream, instructorId: number, window: TimeWindow) {
@@ -263,19 +276,24 @@ export function getCourseBreakdown(
 // These metrics filter to one course when `courseId` is given. The caller has
 // already checked that the course belongs to the instructor.
 
-/** The instructor's courses, or just the selected one. */
-function ownCourses(instructorId: number, courseId: number | null) {
-  return and(
-    eq(courses.instructorId, instructorId),
-    courseId === null ? undefined : eq(courses.id, courseId)
-  );
-}
-
 /** Coupons on the purchase row: its team seats, zero if it wasn't for a team. */
 const teamSeats = sql<number>`(select count(*) from ${coupons} where ${coupons.purchaseId} = ${purchases.id})`;
 
-/** A team purchase has one coupon per seat; any other purchase is one seat. */
-const seats = sql<number>`max(1, ${teamSeats})`;
+/** Seats the purchase paid for: one per team coupon, or one for a solo purchase. */
+const paidSeats = sql<number>`max(1, ${teamSeats})`;
+
+/** Share of the list value a purchase didn't pay; null for a free course. */
+const pppDiscount = sql<number>`1 - ${purchases.amountPaid} * 1.0 / nullif(${purchases.listPrice} * ${paidSeats}, 0)`;
+
+/** Purchases of the instructor's courses (or one of them) in the range. */
+function salesInRange(
+  instructorId: number,
+  range: AnalyticsRange,
+  now: Date,
+  courseId: number | null
+) {
+  return inScope(SALES, instructorId, rangeWindow(range, now), courseId);
+}
 
 /**
  * Revenue PPP discounts cost: list price × seats − amount paid, summed over
@@ -290,28 +308,23 @@ export function getPppLoss(
 ) {
   const row = db
     .select({
-      listValue: sql<number>`coalesce(sum(${purchases.listPrice} * ${seats}), 0)`,
+      listValue: sql<number>`coalesce(sum(${purchases.listPrice} * ${paidSeats}), 0)`,
       paid: sql<number>`coalesce(sum(${purchases.amountPaid}), 0)`,
     })
     .from(purchases)
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
-    )
+    .where(salesInRange(instructorId, range, now, courseId))
     .get();
   const listValue = row?.listValue ?? 0;
   const loss = listValue - (row?.paid ?? 0);
   return { loss, listValue, share: listValue > 0 ? loss / listValue : null };
 }
 
-/** Share of the list value a purchase didn't pay; null for a free course. */
-const discount = sql<number>`1 - ${purchases.amountPaid} * 1.0 / nullif(${purchases.listPrice} * ${seats}, 0)`;
-
 /**
  * Purchases, gross, net and average PPP discount per country for purchases
  * in the range, highest gross first. A purchase with no country is grouped
- * under `null`. The discount is averaged per purchase, as a percentage to one
- * decimal place, and is null when every purchase was of a free course.
+ * under `null`. The discount is a fraction averaged per purchase, and is null
+ * when every purchase was of a free course.
  */
 export function getRevenueByCountry(
   instructorId: number,
@@ -319,27 +332,21 @@ export function getRevenueByCountry(
   now: Date,
   courseId: number | null = null
 ) {
+  const gross = sql<number>`sum(${purchases.amountPaid})`;
   return db
     .select({
       country: purchases.country,
       purchases: sql<number>`count(*)`,
-      gross: sql<number>`sum(${purchases.amountPaid})`,
-      averageDiscount: sql<number | null>`avg(${discount})`,
+      gross,
+      averageDiscount: sql<number | null>`avg(${pppDiscount})`,
     })
     .from(purchases)
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
-    )
+    .where(salesInRange(instructorId, range, now, courseId))
     .groupBy(purchases.country)
-    .orderBy(desc(sql`sum(${purchases.amountPaid})`), purchases.country)
+    .orderBy(desc(gross), purchases.country)
     .all()
-    .map(({ averageDiscount, ...row }) => ({
-      ...row,
-      net: netFromGross(row.gross),
-      averageDiscountPercent:
-        averageDiscount === null ? null : Math.round(averageDiscount * 1000) / 10,
-    }));
+    .map((row) => ({ ...row, net: netFromGross(row.gross) }));
 }
 
 /**
@@ -378,7 +385,7 @@ export function getUnusedTeamSeats(instructorId: number, courseId: number | null
   };
 }
 
-export const TOP_BUYERS_LIMIT = 10;
+const TOP_BUYERS_LIMIT = 10;
 
 /**
  * The buyers who paid the most for the instructor's courses in the range:
@@ -404,9 +411,7 @@ export function getTopBuyers(
     .from(purchases)
     .innerJoin(courses, eq(purchases.courseId, courses.id))
     .innerJoin(users, eq(purchases.userId, users.id))
-    .where(
-      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
-    )
+    .where(salesInRange(instructorId, range, now, courseId))
     .groupBy(users.id)
     .orderBy(desc(totalSpent), users.name)
     .limit(TOP_BUYERS_LIMIT)
@@ -416,9 +421,10 @@ export function getTopBuyers(
 /**
  * Buying and studying counted apart. Buyers are distinct purchasers by
  * purchase date; students are distinct enrolled users by enrollment date.
- * A buyer never enrolled if they bought a course in the range and have no
- * enrollment in it at all, as team purchasers often do. A student joined
- * through a team seat if they redeemed a coupon for the course they enrolled in.
+ * A buyer counts as not enrolled if they bought a course in the range and
+ * have no enrollment in that course at all, as team purchasers often do. A
+ * student joined through a team seat if they redeemed a coupon for the course
+ * they enrolled in.
  */
 export function getBuyersAndStudents(
   instructorId: number,
@@ -426,23 +432,20 @@ export function getBuyersAndStudents(
   now: Date,
   courseId: number | null = null
 ) {
-  const window = rangeWindow(range, now);
-  const scope = ownCourses(instructorId, courseId);
-
   const enrolledInPurchase = db
     .select({ id: enrollments.id })
     .from(enrollments)
     .where(
       and(eq(enrollments.userId, purchases.userId), eq(enrollments.courseId, purchases.courseId))
     );
-  const buyers = db
+  const buyerCounts = db
     .select({
       buyers: sql<number>`count(distinct ${purchases.userId})`,
       buyersNeverEnrolled: sql<number>`count(distinct case when not exists ${enrolledInPurchase} then ${purchases.userId} end)`,
     })
     .from(purchases)
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(and(scope, inWindow(purchases.createdAt, window)))
+    .where(salesInRange(instructorId, range, now, courseId))
     .get();
 
   const redeemedSeat = db
@@ -454,20 +457,20 @@ export function getBuyersAndStudents(
         eq(coupons.courseId, enrollments.courseId)
       )
     );
-  const students = db
+  const studentCounts = db
     .select({
       students: sql<number>`count(distinct ${enrollments.userId})`,
       teamSeatStudents: sql<number>`count(distinct case when exists ${redeemedSeat} then ${enrollments.userId} end)`,
     })
     .from(enrollments)
     .innerJoin(courses, eq(enrollments.courseId, courses.id))
-    .where(and(scope, inWindow(enrollments.enrolledAt, window)))
+    .where(inScope(ENROLLMENTS, instructorId, rangeWindow(range, now), courseId))
     .get();
 
   return {
-    buyers: buyers?.buyers ?? 0,
-    students: students?.students ?? 0,
-    buyersNeverEnrolled: buyers?.buyersNeverEnrolled ?? 0,
-    teamSeatStudents: students?.teamSeatStudents ?? 0,
+    buyers: buyerCounts?.buyers ?? 0,
+    students: studentCounts?.students ?? 0,
+    buyersNeverEnrolled: buyerCounts?.buyersNeverEnrolled ?? 0,
+    teamSeatStudents: studentCounts?.teamSeatStudents ?? 0,
   };
 }

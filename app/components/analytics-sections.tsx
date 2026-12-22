@@ -66,7 +66,7 @@ export function BuyersAndStudentsCard({
         <Stat label="Buyers" value={count(data.buyers)} hint="Distinct purchasers" />
         <Stat label="Students" value={count(data.students)} hint="Distinct enrolled users" />
         <Stat
-          label="Never enrolled"
+          label="Bought but not enrolled"
           value={count(data.buyersNeverEnrolled)}
           hint="Buyers not enrolled in what they bought, mostly team purchasers"
         />
@@ -184,7 +184,7 @@ export function RevenueByCountryTable({
           <td className={numericCell}>{formatUsd(row.gross)}</td>
           <td className={numericCell}>{formatUsd(row.net)}</td>
           <td className={numericCell}>
-            {row.averageDiscountPercent === null ? "—" : `${row.averageDiscountPercent}%`}
+            {row.averageDiscount === null ? "—" : formatPercent(row.averageDiscount)}
           </td>
         </tr>
       ))}
@@ -255,7 +255,9 @@ export function UnusedTeamSeatsTable({
       {data.purchases.map((row) => (
         <tr key={row.purchaseId} className="border-b last:border-0">
           <td className={cell}>
-            <div className="font-medium">{row.buyerName}</div>
+            <div className="font-medium">
+              Team #{row.teamId} · {row.buyerName}
+            </div>
             <a
               href={`mailto:${row.buyerEmail}`}
               className="text-xs text-muted-foreground hover:text-primary"
