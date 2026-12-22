@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { Route } from "./+types/api.switch-user";
 import { setCurrentUserId } from "~/lib/session";
 import { parseFormData } from "~/lib/validation";
+import { switchUserDestination } from "~/lib/redirects";
+import { getUserById } from "~/services/userService";
 
 const switchUserSchema = z.object({
   userId: z.coerce.number().int().positive("Invalid user ID"),
@@ -17,8 +19,9 @@ export async function action({ request, url }: Route.ActionArgs) {
   }
 
   const cookie = await setCurrentUserId(request, parsed.data.userId);
+  const role = getUserById(parsed.data.userId)?.role;
 
-  return redirect(url.searchParams.get("redirectTo") ?? "/", {
+  return redirect(switchUserDestination(url.searchParams.get("redirectTo"), role), {
     headers: { "Set-Cookie": cookie },
   });
 }
