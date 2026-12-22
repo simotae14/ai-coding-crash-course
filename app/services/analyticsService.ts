@@ -1,7 +1,14 @@
-import { and, eq, gte, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { db } from "~/db";
-import { courseRatings, courses, enrollments, purchases } from "~/db/schema";
+import {
+  coupons,
+  courseRatings,
+  courses,
+  enrollments,
+  purchases,
+  users,
+} from "~/db/schema";
 import { getUnansweredQuestions } from "~/services/commentService";
 import { netFromGross } from "~/lib/revenue";
 import {
@@ -250,4 +257,217 @@ export function getCourseBreakdown(
       unansweredQuestions: unanswered.get(id) ?? 0,
     };
   });
+}
+
+// ─── Buyers, PPP, countries and team seats ───
+// These metrics filter to one course when `courseId` is given. The caller has
+// already checked that the course belongs to the instructor.
+
+/** The instructor's courses, or just the selected one. */
+function ownCourses(instructorId: number, courseId: number | null) {
+  return and(
+    eq(courses.instructorId, instructorId),
+    courseId === null ? undefined : eq(courses.id, courseId)
+  );
+}
+
+/** Coupons on the purchase row: its team seats, zero if it wasn't for a team. */
+const teamSeats = sql<number>`(select count(*) from ${coupons} where ${coupons.purchaseId} = ${purchases.id})`;
+
+/** A team purchase has one coupon per seat; any other purchase is one seat. */
+const seats = sql<number>`max(1, ${teamSeats})`;
+
+/**
+ * Revenue PPP discounts cost: list price × seats − amount paid, summed over
+ * purchases in the range, and as a share of what they would have paid at list
+ * price. Share is null when there were no sales.
+ */
+export function getPppLoss(
+  instructorId: number,
+  range: AnalyticsRange,
+  now: Date,
+  courseId: number | null = null
+) {
+  const row = db
+    .select({
+      listValue: sql<number>`coalesce(sum(${purchases.listPrice} * ${seats}), 0)`,
+      paid: sql<number>`coalesce(sum(${purchases.amountPaid}), 0)`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(
+      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
+    )
+    .get();
+  const listValue = row?.listValue ?? 0;
+  const loss = listValue - (row?.paid ?? 0);
+  return { loss, listValue, share: listValue > 0 ? loss / listValue : null };
+}
+
+/** Share of the list value a purchase didn't pay; null for a free course. */
+const discount = sql<number>`1 - ${purchases.amountPaid} * 1.0 / nullif(${purchases.listPrice} * ${seats}, 0)`;
+
+/**
+ * Purchases, gross, net and average PPP discount per country for purchases
+ * in the range, highest gross first. A purchase with no country is grouped
+ * under `null`. The discount is averaged per purchase, as a percentage to one
+ * decimal place, and is null when every purchase was of a free course.
+ */
+export function getRevenueByCountry(
+  instructorId: number,
+  range: AnalyticsRange,
+  now: Date,
+  courseId: number | null = null
+) {
+  return db
+    .select({
+      country: purchases.country,
+      purchases: sql<number>`count(*)`,
+      gross: sql<number>`sum(${purchases.amountPaid})`,
+      averageDiscount: sql<number | null>`avg(${discount})`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(
+      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
+    )
+    .groupBy(purchases.country)
+    .orderBy(desc(sql`sum(${purchases.amountPaid})`), purchases.country)
+    .all()
+    .map(({ averageDiscount, ...row }) => ({
+      ...row,
+      net: netFromGross(row.gross),
+      averageDiscountPercent:
+        averageDiscount === null ? null : Math.round(averageDiscount * 1000) / 10,
+    }));
+}
+
+/**
+ * Team seats bought but not yet redeemed, all-time: the total, plus one row
+ * per team purchase that still has unused seats, newest first. Teams have no
+ * name, so each row carries the purchaser who bought for the team.
+ */
+export function getUnusedTeamSeats(instructorId: number, courseId: number | null = null) {
+  const redeemed = sql<number>`count(${coupons.redeemedByUserId})`;
+  const rows = db
+    .select({
+      purchaseId: purchases.id,
+      teamId: coupons.teamId,
+      buyerName: users.name,
+      buyerEmail: users.email,
+      courseId: courses.id,
+      courseTitle: courses.title,
+      purchasedAt: purchases.createdAt,
+      bought: sql<number>`count(*)`,
+      redeemed,
+    })
+    .from(coupons)
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .where(ownCourses(instructorId, courseId))
+    .groupBy(purchases.id, coupons.teamId)
+    .having(sql`count(*) > ${redeemed}`)
+    .orderBy(desc(purchases.createdAt), desc(purchases.id))
+    .all()
+    .map((row) => ({ ...row, unused: row.bought - row.redeemed }));
+
+  return {
+    unused: rows.reduce((total, row) => total + row.unused, 0),
+    purchases: rows,
+  };
+}
+
+export const TOP_BUYERS_LIMIT = 10;
+
+/**
+ * The buyers who paid the most for the instructor's courses in the range:
+ * total paid, number of purchases, and team seats bought (coupons on their
+ * purchases; zero for buyers who only bought for themselves).
+ */
+export function getTopBuyers(
+  instructorId: number,
+  range: AnalyticsRange,
+  now: Date,
+  courseId: number | null = null
+) {
+  const totalSpent = sql<number>`sum(${purchases.amountPaid})`;
+  return db
+    .select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      totalSpent,
+      purchases: sql<number>`count(*)`,
+      teamSeats: sql<number>`sum(${teamSeats})`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .where(
+      and(ownCourses(instructorId, courseId), inWindow(purchases.createdAt, rangeWindow(range, now)))
+    )
+    .groupBy(users.id)
+    .orderBy(desc(totalSpent), users.name)
+    .limit(TOP_BUYERS_LIMIT)
+    .all();
+}
+
+/**
+ * Buying and studying counted apart. Buyers are distinct purchasers by
+ * purchase date; students are distinct enrolled users by enrollment date.
+ * A buyer never enrolled if they bought a course in the range and have no
+ * enrollment in it at all, as team purchasers often do. A student joined
+ * through a team seat if they redeemed a coupon for the course they enrolled in.
+ */
+export function getBuyersAndStudents(
+  instructorId: number,
+  range: AnalyticsRange,
+  now: Date,
+  courseId: number | null = null
+) {
+  const window = rangeWindow(range, now);
+  const scope = ownCourses(instructorId, courseId);
+
+  const enrolledInPurchase = db
+    .select({ id: enrollments.id })
+    .from(enrollments)
+    .where(
+      and(eq(enrollments.userId, purchases.userId), eq(enrollments.courseId, purchases.courseId))
+    );
+  const buyers = db
+    .select({
+      buyers: sql<number>`count(distinct ${purchases.userId})`,
+      buyersNeverEnrolled: sql<number>`count(distinct case when not exists ${enrolledInPurchase} then ${purchases.userId} end)`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(and(scope, inWindow(purchases.createdAt, window)))
+    .get();
+
+  const redeemedSeat = db
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(
+      and(
+        eq(coupons.redeemedByUserId, enrollments.userId),
+        eq(coupons.courseId, enrollments.courseId)
+      )
+    );
+  const students = db
+    .select({
+      students: sql<number>`count(distinct ${enrollments.userId})`,
+      teamSeatStudents: sql<number>`count(distinct case when exists ${redeemedSeat} then ${enrollments.userId} end)`,
+    })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .where(and(scope, inWindow(enrollments.enrolledAt, window)))
+    .get();
+
+  return {
+    buyers: buyers?.buyers ?? 0,
+    students: students?.students ?? 0,
+    buyersNeverEnrolled: buyers?.buyersNeverEnrolled ?? 0,
+    teamSeatStudents: students?.teamSeatStudents ?? 0,
+  };
 }

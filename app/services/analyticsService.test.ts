@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
 import type { AnalyticsRange } from "~/lib/analytics-range";
 
@@ -13,13 +14,18 @@ vi.mock("~/db", () => ({
 }));
 
 import {
+  getBuyersAndStudents,
   getCourseBreakdown,
   getEarnings,
   getEnrollmentCount,
   getPreviousEarnings,
   getEnrollmentSeries,
+  getPppLoss,
+  getRevenueByCountry,
   getPreviousEnrollmentCount,
   getRevenueSeries,
+  getTopBuyers,
+  getUnusedTeamSeats,
 } from "./analyticsService";
 
 const NOW = new Date("2026-06-30T12:00:00.000Z");
@@ -28,24 +34,65 @@ function daysAgo(days: number) {
   return new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
+type PurchaseOptions = { listPrice?: number; country?: string | null };
+
 function addPurchase(
   courseId: number,
   amountPaid: number,
   createdAt: string,
-  userId = base.user.id
+  userId = base.user.id,
+  { listPrice = amountPaid, country = "US" }: PurchaseOptions = {}
 ) {
   return testDb
     .insert(schema.purchases)
-    .values({
-      userId,
-      courseId,
-      amountPaid,
-      listPrice: amountPaid,
-      country: "US",
-      createdAt,
-    })
+    .values({ userId, courseId, amountPaid, listPrice, country, createdAt })
     .returning()
     .get();
+}
+
+/** A team purchase: one purchase row with a coupon per seat, the first `redeemed` taken. */
+function addTeamPurchase(
+  courseId: number,
+  amountPaid: number,
+  seats: number,
+  createdAt: string,
+  { userId = base.user.id, redeemed = 0, ...options }: PurchaseOptions & {
+    userId?: number;
+    redeemed?: number;
+  } = {}
+) {
+  const purchase = addPurchase(courseId, amountPaid, createdAt, userId, options);
+  const team = testDb.insert(schema.teams).values({}).returning().get();
+  for (let seat = 0; seat < seats; seat++) {
+    const redeemer = seat < redeemed ? addStudent().id : null;
+    testDb
+      .insert(schema.coupons)
+      .values({
+        teamId: team.id,
+        courseId,
+        code: `TEAM-${purchase.id}-${seat}`,
+        purchaseId: purchase.id,
+        redeemedByUserId: redeemer,
+        redeemedAt: redeemer ? createdAt : null,
+      })
+      .run();
+  }
+  return { purchase, team };
+}
+
+/** Redeems the next free team seat on the course for the user. */
+function redeemSeat(courseId: number, userId: number) {
+  const seat = testDb
+    .select()
+    .from(schema.coupons)
+    .all()
+    .find((coupon) => coupon.courseId === courseId && coupon.redeemedByUserId === null);
+  if (!seat) throw new Error("No free seat");
+  testDb
+    .update(schema.coupons)
+    .set({ redeemedByUserId: userId, redeemedAt: NOW.toISOString() })
+    .where(eq(schema.coupons.id, seat.id))
+    .run();
 }
 
 let courseCounter = 0;
@@ -392,23 +439,6 @@ describe("analyticsService", () => {
     });
   });
   describe("getCourseBreakdown", () => {
-    function addTeamPurchase(courseId: number, amountPaid: number, seats: number, createdAt: string) {
-      const purchase = addPurchase(courseId, amountPaid, createdAt);
-      const team = testDb.insert(schema.teams).values({}).returning().get();
-      for (let seat = 0; seat < seats; seat++) {
-        testDb
-          .insert(schema.coupons)
-          .values({
-            teamId: team.id,
-            courseId,
-            code: `TEAM-${purchase.id}-${seat}`,
-            purchaseId: purchase.id,
-          })
-          .run();
-      }
-      return purchase;
-    }
-
     function addRating(courseId: number, rating: number) {
       testDb
         .insert(schema.courseRatings)
@@ -520,6 +550,278 @@ describe("analyticsService", () => {
         averageRating: null,
         ratingCount: 0,
         unansweredQuestions: 0,
+      });
+    });
+  });
+
+  describe("getPppLoss", () => {
+    it("is list price minus amount paid for a PPP purchase, as a share of list value", () => {
+      addPurchase(base.course.id, 3000, daysAgo(1), base.user.id, { listPrice: 10000, country: "IN" });
+      addPurchase(base.course.id, 10000, daysAgo(2)); // full price
+
+      expect(getPppLoss(base.instructor.id, "30d", NOW)).toEqual({
+        loss: 7000,
+        listValue: 20000,
+        share: 0.35,
+      });
+    });
+
+    it("counts a team purchase's coupons as its seats", () => {
+      // 5 seats at $100 list, paid $300 after PPP.
+      addTeamPurchase(base.course.id, 30000, 5, daysAgo(1), { listPrice: 10000 });
+
+      expect(getPppLoss(base.instructor.id, "30d", NOW)).toEqual({
+        loss: 20000,
+        listValue: 50000,
+        share: 0.4,
+      });
+    });
+
+    it("respects the range and filters to the selected course", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      addPurchase(base.course.id, 600, daysAgo(1), base.user.id, { listPrice: 1000 });
+      addPurchase(base.course.id, 0, daysAgo(40), base.user.id, { listPrice: 1000 });
+      addPurchase(second.id, 500, daysAgo(1), base.user.id, { listPrice: 1000 });
+
+      expect(getPppLoss(base.instructor.id, "30d", NOW).loss).toBe(900);
+      expect(getPppLoss(base.instructor.id, "all", NOW).loss).toBe(1900);
+      expect(getPppLoss(base.instructor.id, "30d", NOW, second.id).loss).toBe(500);
+    });
+
+    it("is zero with no share when there were no sales", () => {
+      expect(getPppLoss(base.instructor.id, "30d", NOW)).toEqual({
+        loss: 0,
+        listValue: 0,
+        share: null,
+      });
+    });
+  });
+
+  describe("getRevenueByCountry", () => {
+    it("totals each country with its average PPP discount, sorted by gross", () => {
+      addPurchase(base.course.id, 10000, daysAgo(1), base.user.id, { country: "US" });
+      addPurchase(base.course.id, 3000, daysAgo(1), base.user.id, { listPrice: 10000, country: "IN" });
+      addPurchase(base.course.id, 5000, daysAgo(2), base.user.id, { listPrice: 10000, country: "IN" });
+      addPurchase(base.course.id, 6000, daysAgo(3), base.user.id, { listPrice: 10000, country: null });
+
+      expect(getRevenueByCountry(base.instructor.id, "30d", NOW)).toEqual([
+        { country: "US", purchases: 1, gross: 10000, net: 8000, averageDiscountPercent: 0 },
+        { country: "IN", purchases: 2, gross: 8000, net: 6400, averageDiscountPercent: 60 },
+        { country: null, purchases: 1, gross: 6000, net: 4800, averageDiscountPercent: 40 },
+      ]);
+    });
+
+    it("measures a team purchase's discount against all its seats", () => {
+      addTeamPurchase(base.course.id, 25000, 5, daysAgo(1), { listPrice: 10000, country: "BR" });
+
+      expect(getRevenueByCountry(base.instructor.id, "30d", NOW)).toEqual([
+        { country: "BR", purchases: 1, gross: 25000, net: 20000, averageDiscountPercent: 50 },
+      ]);
+    });
+
+    it("respects the range and filters to the selected course", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      addPurchase(base.course.id, 100, daysAgo(1), base.user.id, { country: "US" });
+      addPurchase(base.course.id, 100, daysAgo(40), base.user.id, { country: "DE" });
+      addPurchase(second.id, 100, daysAgo(1), base.user.id, { country: "FR" });
+
+      const countries = (courseId: number | null, range: AnalyticsRange) =>
+        getRevenueByCountry(base.instructor.id, range, NOW, courseId).map((row) => row.country);
+      expect(countries(null, "30d").sort()).toEqual(["FR", "US"]);
+      expect(countries(null, "all").sort()).toEqual(["DE", "FR", "US"]);
+      expect(countries(second.id, "all")).toEqual(["FR"]);
+    });
+  });
+
+  describe("getUnusedTeamSeats", () => {
+    it("lists each team purchase with unused seats, all-time, with the total", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      const old = addTeamPurchase(base.course.id, 50000, 5, daysAgo(400), { redeemed: 2 });
+      addTeamPurchase(base.course.id, 20000, 2, daysAgo(10), { redeemed: 2 }); // fully used
+      const recent = addTeamPurchase(second.id, 30000, 3, daysAgo(5));
+      addPurchase(base.course.id, 10000, daysAgo(1)); // not a team purchase
+
+      expect(getUnusedTeamSeats(base.instructor.id)).toEqual({
+        unused: 6,
+        purchases: [
+          {
+            purchaseId: recent.purchase.id,
+            teamId: recent.team.id,
+            buyerName: "Test User",
+            buyerEmail: "test@example.com",
+            courseId: second.id,
+            courseTitle: second.title,
+            purchasedAt: daysAgo(5),
+            bought: 3,
+            redeemed: 0,
+            unused: 3,
+          },
+          {
+            purchaseId: old.purchase.id,
+            teamId: old.team.id,
+            buyerName: "Test User",
+            buyerEmail: "test@example.com",
+            courseId: base.course.id,
+            courseTitle: "Test Course",
+            purchasedAt: daysAgo(400),
+            bought: 5,
+            redeemed: 2,
+            unused: 3,
+          },
+        ],
+      });
+    });
+
+    it("filters to the selected course and excludes other instructors", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      const other = addInstructor("other@example.com");
+      const otherCourse = addCourse(other.id, schema.CourseStatus.Published);
+      addTeamPurchase(base.course.id, 100, 4, daysAgo(1), { redeemed: 1 });
+      addTeamPurchase(second.id, 100, 2, daysAgo(1));
+      addTeamPurchase(otherCourse.id, 100, 10, daysAgo(1));
+
+      expect(getUnusedTeamSeats(base.instructor.id).unused).toBe(5);
+      const filtered = getUnusedTeamSeats(base.instructor.id, second.id);
+      expect(filtered.unused).toBe(2);
+      expect(filtered.purchases.map((row) => row.courseId)).toEqual([second.id]);
+    });
+
+    it("is empty with no team purchases", () => {
+      addPurchase(base.course.id, 100, daysAgo(1));
+
+      expect(getUnusedTeamSeats(base.instructor.id)).toEqual({ unused: 0, purchases: [] });
+    });
+  });
+
+  describe("getTopBuyers", () => {
+    it("ranks buyers by total paid in the range, with purchases and team seats", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      const team = addStudent();
+      addPurchase(base.course.id, 4000, daysAgo(1)); // base.user
+      addPurchase(second.id, 3000, daysAgo(2)); // base.user
+      addTeamPurchase(base.course.id, 20000, 5, daysAgo(3), { userId: team.id });
+      addPurchase(base.course.id, 99999, daysAgo(40), addStudent().id); // outside 30d
+
+      expect(getTopBuyers(base.instructor.id, "30d", NOW)).toEqual([
+        {
+          userId: team.id,
+          name: team.name,
+          email: team.email,
+          totalSpent: 20000,
+          purchases: 1,
+          teamSeats: 5,
+        },
+        {
+          userId: base.user.id,
+          name: "Test User",
+          email: "test@example.com",
+          totalSpent: 7000,
+          purchases: 2,
+          teamSeats: 0,
+        },
+      ]);
+    });
+
+    it("keeps the top 10 and filters to the selected course", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      for (let i = 1; i <= 11; i++) addPurchase(base.course.id, i * 100, daysAgo(1), addStudent().id);
+      const secondBuyer = addStudent();
+      addPurchase(second.id, 50, daysAgo(1), secondBuyer.id);
+
+      const top = getTopBuyers(base.instructor.id, "30d", NOW);
+      expect(top).toHaveLength(10);
+      expect(top[0].totalSpent).toBe(1100);
+      expect(top[9].totalSpent).toBe(200);
+      expect(getTopBuyers(base.instructor.id, "30d", NOW, second.id)).toEqual([
+        expect.objectContaining({ userId: secondBuyer.id, totalSpent: 50 }),
+      ]);
+    });
+
+    it("is empty for an instructor with no courses", () => {
+      addPurchase(base.course.id, 100, daysAgo(1));
+
+      expect(getTopBuyers(addInstructor("new@example.com").id, "all", NOW)).toEqual([]);
+    });
+  });
+
+  describe("getBuyersAndStudents", () => {
+    it("counts buyers who never enrolled and students who joined through a team seat", () => {
+      const self = addStudent();
+      addPurchase(base.course.id, 100, daysAgo(1), self.id);
+      addEnrollment(base.course.id, daysAgo(1), self.id);
+      // The team purchaser buys 3 seats and never enrolls; 2 seats are redeemed.
+      const purchaser = addStudent();
+      addTeamPurchase(base.course.id, 300, 3, daysAgo(2), { userId: purchaser.id });
+      for (const redeemer of [addStudent(), addStudent()]) {
+        redeemSeat(base.course.id, redeemer.id);
+        addEnrollment(base.course.id, daysAgo(2), redeemer.id);
+      }
+
+      expect(getBuyersAndStudents(base.instructor.id, "30d", NOW)).toEqual({
+        buyers: 2,
+        students: 3,
+        buyersNeverEnrolled: 1,
+        teamSeatStudents: 2,
+      });
+    });
+
+    it("treats an enrollment at any time as enrolled, but only in the course bought", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      const early = addStudent();
+      addEnrollment(base.course.id, daysAgo(100), early.id); // enrolled long before buying
+      addPurchase(base.course.id, 100, daysAgo(1), early.id);
+      const elsewhere = addStudent();
+      addEnrollment(second.id, daysAgo(1), elsewhere.id); // studies a different course
+      addPurchase(base.course.id, 100, daysAgo(1), elsewhere.id);
+
+      expect(getBuyersAndStudents(base.instructor.id, "30d", NOW)).toMatchObject({
+        buyers: 2,
+        buyersNeverEnrolled: 1,
+      });
+    });
+
+    it("only counts a team seat redeemed for the course the student enrolled in", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      addTeamPurchase(second.id, 100, 1, daysAgo(1));
+      const student = addStudent();
+      redeemSeat(second.id, student.id);
+      addEnrollment(base.course.id, daysAgo(1), student.id);
+
+      expect(getBuyersAndStudents(base.instructor.id, "30d", NOW).teamSeatStudents).toBe(0);
+    });
+
+    it("respects the range and filters to the selected course", () => {
+      const second = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      addPurchase(base.course.id, 100, daysAgo(1), addStudent().id);
+      addPurchase(base.course.id, 100, daysAgo(40), addStudent().id);
+      addPurchase(second.id, 100, daysAgo(1), addStudent().id);
+      addEnrollment(base.course.id, daysAgo(40));
+      addEnrollment(second.id, daysAgo(1));
+
+      expect(getBuyersAndStudents(base.instructor.id, "30d", NOW)).toEqual({
+        buyers: 2,
+        students: 1,
+        buyersNeverEnrolled: 2,
+        teamSeatStudents: 0,
+      });
+      expect(getBuyersAndStudents(base.instructor.id, "all", NOW)).toMatchObject({
+        buyers: 3,
+        students: 2,
+      });
+      expect(getBuyersAndStudents(base.instructor.id, "all", NOW, second.id)).toMatchObject({
+        buyers: 1,
+        students: 1,
+      });
+    });
+
+    it("is zero for an instructor with no courses", () => {
+      addPurchase(base.course.id, 100, daysAgo(1));
+
+      expect(getBuyersAndStudents(addInstructor("new@example.com").id, "all", NOW)).toEqual({
+        buyers: 0,
+        students: 0,
+        buyersNeverEnrolled: 0,
+        teamSeatStudents: 0,
       });
     });
   });
