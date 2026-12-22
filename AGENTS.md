@@ -12,4 +12,4 @@ Requests flow **route → service → Drizzle**. Routes own HTTP concerns and re
 
 ### Issue tracker
 
-Issues and PRDs live as GitHub issues on `ai-hero-dev/ai-coding-crash-course`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues for `simotae14/ai-coding-crash-course` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.

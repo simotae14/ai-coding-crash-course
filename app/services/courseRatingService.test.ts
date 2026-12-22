@@ -36,7 +36,7 @@ function createCourse(title: string, slug: string) {
       title,
       slug,
       description: "Another course",
-      salesCopy: "Sales copy for another course.",
+      salesCopy: "Sales copy",
       instructorId: base.instructor.id,
       categoryId: base.category.id,
       status: schema.CourseStatus.Published,
