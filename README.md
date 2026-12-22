@@ -73,6 +73,8 @@ npm run reset try-the-cli
 npm run cherry-pick course-star-ratings
 ```
 
+A slug is permanent: the CLI and the recorded lessons both address a checkpoint by it, so renaming one breaks navigation for every student.
+
 ## Tech Stack
 
 - **Framework:** [React Router](https://reactrouter.com/) v7 with SSR
