@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Users } from "lucide-react";
 import type { getLessonFunnel, getStalledStudents } from "~/services/analyticsService";
+import { BIGGEST_DROPS, STALLED_AFTER_DAYS } from "~/lib/analytics-engagement";
 import { cn } from "~/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
@@ -54,7 +55,7 @@ export function CompletionCard({
         <Stat
           label="Stalled"
           value={count(stalled)}
-          hint="Unfinished, no activity for over 14 days"
+          hint={`Unfinished, no activity for over ${STALLED_AFTER_DAYS} days`}
         />
       </CardContent>
     </Card>
@@ -143,7 +144,7 @@ function FunnelModuleRow({
 
 /**
  * Share of enrolled students who reached each lesson, grouped into modules
- * that expand on click. Modules holding one of the 3 biggest drops start
+ * that expand on click. Modules holding one of the biggest drops start
  * expanded. Remount (key by course) to reset which modules are open.
  */
 export function LessonFunnel({ funnel }: { funnel: Funnel }) {
@@ -166,7 +167,7 @@ export function LessonFunnel({ funnel }: { funnel: Funnel }) {
         <CardTitle>Drop-off funnel</CardTitle>
         <CardDescription>
           Share of {count(funnel.enrolled)} enrolled students who completed each lesson or
-          one after it · The 3 biggest drops are in red · All time
+          one after it · The {BIGGEST_DROPS} biggest drops are in red · All time
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -200,7 +201,7 @@ export function StalledStudentsTable({ rows }: { rows: StalledStudent[] }) {
   return (
     <SectionTable
       title="Stalled students"
-      description="Unfinished enrollments with no lesson completed for over 14 days, longest inactive first"
+      description={`Unfinished enrollments with no lesson completed for over ${STALLED_AFTER_DAYS} days, longest inactive first`}
       empty="No stalled students."
       rowCount={rows.length}
       headers={[

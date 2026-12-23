@@ -995,6 +995,28 @@ describe("analyticsService", () => {
       ]);
     });
 
+    it("keeps each module's lessons together when two modules share a position", () => {
+      const [a1, a2] = addModuleWithLessons(base.course.id, 1, [1, 2]);
+      const [b1, b2] = addModuleWithLessons(base.course.id, 1, [1, 2]);
+      // Finishing the first module doesn't pass any of the second one's lessons.
+      completeLesson(addEnrollment(base.course.id, daysAgo(10)).userId, a2.id);
+
+      expect(
+        funnel().modules.map((mod) =>
+          mod.lessons.map(({ lessonId, reached }) => ({ lessonId, reached }))
+        )
+      ).toEqual([
+        [
+          { lessonId: a1.id, reached: 1 },
+          { lessonId: a2.id, reached: 1 },
+        ],
+        [
+          { lessonId: b1.id, reached: 0 },
+          { lessonId: b2.id, reached: 0 },
+        ],
+      ]);
+    });
+
     it("highlights the 3 biggest lesson-to-lesson drops and flags their modules", () => {
       const [l1, l2, l3] = addModuleWithLessons(base.course.id, 1, [1, 2, 3]);
       const [l4] = addModuleWithLessons(base.course.id, 2, [1, 2]);

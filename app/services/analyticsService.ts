@@ -24,6 +24,7 @@ import {
   type AnalyticsRange,
   type TimeWindow,
 } from "~/lib/analytics-range";
+import { BIGGEST_DROPS, STALLED_AFTER_DAYS } from "~/lib/analytics-engagement";
 
 // ─── Analytics Service ───
 // Aggregate queries for the instructor analytics page, one function per metric.
@@ -260,7 +261,7 @@ export function getCourseBreakdown(
   const studentsBy = new Map(students.map((row) => [row.courseId, row.students]));
   const ratingsBy = new Map(ratings.map((row) => [row.courseId, row]));
 
-  const engagementBy = getEngagementByCourse(instructorId, now);
+  const engagementBy = engagementByCourse(instructorId, now);
 
   return owned.map(({ id }) => {
     const gross = salesBy.get(id)?.gross ?? 0;
@@ -547,8 +548,11 @@ function lessonCounts(instructorId: number, courseId: number | null = null) {
   return new Map(rows.map((row) => [row.courseId, row.lessons]));
 }
 
-const STALLED_AFTER_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function msSinceActivity(enrollment: { lastActivityAt: string }, now: Date) {
+  return now.getTime() - new Date(enrollment.lastActivityAt).getTime();
+}
 
 /** An unfinished enrollment whose last activity is more than 14 days before `now`. */
 function isStalled(
@@ -557,7 +561,7 @@ function isStalled(
 ) {
   return (
     enrollment.completedAt === null &&
-    now.getTime() - new Date(enrollment.lastActivityAt).getTime() > STALLED_AFTER_DAYS * DAY_MS
+    msSinceActivity(enrollment, now) > STALLED_AFTER_DAYS * DAY_MS
   );
 }
 
@@ -568,7 +572,7 @@ function isStalled(
  * equally) per course. Courses without enrollments are left out; average
  * progress is null for a course with no lessons.
  */
-function getEngagementByCourse(instructorId: number, now: Date) {
+function engagementByCourse(instructorId: number, now: Date) {
   const lessonsBy = lessonCounts(instructorId);
   const totals = new Map<
     number,
@@ -603,7 +607,10 @@ function getEngagementByCourse(instructorId: number, now: Date) {
   );
 }
 
-/** The course's lessons in funnel order: by module position, then lesson position. */
+/**
+ * The course's lessons in funnel order: by module position, then lesson
+ * position. Ids break ties, so modules sharing a position stay whole.
+ */
 function lessonsInOrder(instructorId: number, courseId: number) {
   return db
     .select({
@@ -616,14 +623,20 @@ function lessonsInOrder(instructorId: number, courseId: number) {
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
     .innerJoin(courses, eq(modules.courseId, courses.id))
     .where(ownCourses(instructorId, courseId))
-    .orderBy(asc(modules.position), asc(lessons.position), asc(lessons.id))
+    .orderBy(asc(modules.position), asc(modules.id), asc(lessons.position), asc(lessons.id))
     .all();
 }
 
 /**
- * Each enrolled student's reach: the index (in `order`) of their furthest
- * completed lesson. Students who completed nothing are absent.
+ * The course's lessons in funnel order, plus each enrolled student's reach:
+ * the index (in `order`) of their furthest completed lesson. Students who
+ * completed nothing are absent from `furthest`.
  */
+function courseReach(instructorId: number, courseId: number) {
+  const order = lessonsInOrder(instructorId, courseId);
+  return { order, furthest: furthestLessonIndexes(courseId, order) };
+}
+
 function furthestLessonIndexes(courseId: number, order: { lessonId: number }[]) {
   const indexOf = new Map(order.map((lesson, index) => [lesson.lessonId, index]));
   const completions = db
@@ -650,8 +663,6 @@ function furthestLessonIndexes(courseId: number, order: { lessonId: number }[]) 
   return furthest;
 }
 
-const BIGGEST_DROPS = 3;
-
 /**
  * The drop-off funnel, all-time. Each lesson's bar is the share of enrolled
  * students whose furthest completed lesson is at or beyond it, so skipped
@@ -663,8 +674,7 @@ const BIGGEST_DROPS = 3;
  * Shares are 0 when nobody is enrolled.
  */
 export function getLessonFunnel(instructorId: number, courseId: number) {
-  const order = lessonsInOrder(instructorId, courseId);
-  const furthest = furthestLessonIndexes(courseId, order);
+  const { order, furthest } = courseReach(instructorId, courseId);
   const enrolledRow = db
     .select({ enrolled: sql<number>`count(distinct ${enrollments.userId})` })
     .from(enrollments)
@@ -731,8 +741,7 @@ export function getStalledStudents(instructorId: number, courseId: number, now: 
   const stalled = enrollmentActivity(instructorId, courseId).filter((row) => isStalled(row, now));
   if (stalled.length === 0) return [];
 
-  const order = lessonsInOrder(instructorId, courseId);
-  const furthest = furthestLessonIndexes(courseId, order);
+  const { order, furthest } = courseReach(instructorId, courseId);
 
   return stalled
     .map((row) => {
@@ -743,9 +752,7 @@ export function getStalledStudents(instructorId: number, courseId: number, now: 
         name: row.name,
         email: row.email,
         furthestLesson: index === undefined ? null : order[index].title,
-        daysInactive: Math.floor(
-          (now.getTime() - new Date(row.lastActivityAt).getTime()) / DAY_MS
-        ),
+        daysInactive: Math.floor(msSinceActivity(row, now) / DAY_MS),
       };
     })
     .sort((a, b) => b.daysInactive - a.daysInactive || a.name.localeCompare(b.name));
