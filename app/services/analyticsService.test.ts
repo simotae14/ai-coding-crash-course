@@ -1056,6 +1056,7 @@ describe("analyticsService", () => {
 
       expect(getStalledStudents(base.instructor.id, base.course.id, NOW)).toEqual([
         {
+          enrollmentId: neverStarted.id,
           userId: neverStarted.userId,
           name: "Student 1",
           email: "student1@example.com",
@@ -1063,6 +1064,7 @@ describe("analyticsService", () => {
           daysInactive: 40,
         },
         {
+          enrollmentId: skipped.id,
           userId: skipped.userId,
           name: "Student 2",
           email: "student2@example.com",

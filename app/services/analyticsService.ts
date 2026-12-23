@@ -518,6 +518,7 @@ function enrollmentActivity(instructorId: number, courseId: number | null = null
   const latestCompletion = completionsInCourse(sql`max(${lessonProgress.completedAt})`);
   return db
     .select({
+      enrollmentId: enrollments.id,
       courseId: enrollments.courseId,
       userId: enrollments.userId,
       name: users.name,
@@ -737,6 +738,7 @@ export function getStalledStudents(instructorId: number, courseId: number, now: 
     .map((row) => {
       const index = furthest.get(row.userId);
       return {
+        enrollmentId: row.enrollmentId,
         userId: row.userId,
         name: row.name,
         email: row.email,

@@ -17,11 +17,13 @@ import {
   getEarnings,
   getEnrollmentCount,
   getEnrollmentSeries,
+  getLessonFunnel,
   getPreviousEarnings,
   getPppLoss,
   getPreviousEnrollmentCount,
   getRevenueByCountry,
   getRevenueSeries,
+  getStalledStudents,
   getTopBuyers,
   getUnusedTeamSeats,
 } from "~/services/analyticsService";
@@ -38,6 +40,12 @@ import {
   TopBuyersTable,
   UnusedTeamSeatsTable,
 } from "~/components/analytics-sections";
+import {
+  CompletionCard,
+  LessonFunnel,
+  StalledStudentsTable,
+  percentOrDash,
+} from "~/components/analytics-engagement";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
@@ -49,7 +57,6 @@ import {
 } from "~/components/ui/select";
 import {
   AlertTriangle,
-  BarChart3,
   GraduationCap,
   MessageCircleQuestion,
   Plus,
@@ -138,6 +145,13 @@ export async function loader({ request, url }: Route.LoaderArgs) {
       pppLoss: getPppLoss(instructorId, range, now, courseId),
       revenueByCountry: getRevenueByCountry(instructorId, range, now, courseId),
       unusedTeamSeats: getUnusedTeamSeats(instructorId, courseId),
+      deepDive:
+        courseId === null
+          ? null
+          : {
+              funnel: getLessonFunnel(instructorId, courseId),
+              stalledStudents: getStalledStudents(instructorId, courseId, now),
+            },
     },
   };
 }
@@ -308,7 +322,7 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                 <CardTitle>Courses</CardTitle>
                 <CardDescription>
                   Revenue, buyers and students for {ANALYTICS_RANGE_LABELS[range].toLowerCase()};
-                  ratings and questions are all-time. Select a course to see its deep dive.
+                  completion, progress, stalled, ratings and questions are all-time. Select a course to see its deep dive.
                 </CardDescription>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm">
@@ -338,6 +352,9 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                     <th className="py-2 pr-4 text-right font-medium">Net</th>
                     <th className="py-2 pr-4 text-right font-medium">Buyers</th>
                     <th className="py-2 pr-4 text-right font-medium">Students</th>
+                    <th className="py-2 pr-4 text-right font-medium">Completion</th>
+                    <th className="py-2 pr-4 text-right font-medium">Avg. progress</th>
+                    <th className="py-2 pr-4 text-right font-medium">Stalled</th>
                     <th className="py-2 pr-4 text-right font-medium">Rating</th>
                     <th className="py-2 text-right font-medium">Unanswered</th>
                   </tr>
@@ -382,6 +399,15 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                           {course.stats?.students ?? 0}
                         </td>
                         <td className="py-3 pr-4 text-right tabular-nums">
+                          {percentOrDash(course.stats?.completionRate ?? null)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {percentOrDash(course.stats?.averageProgress ?? null)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {course.stats?.stalled ?? 0}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
                           {course.stats?.averageRating == null ? (
                             <span className="text-muted-foreground">—</span>
                           ) : (
@@ -422,11 +448,21 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                   Close
                 </Link>
               </CardHeader>
-              <CardContent>
-                <div className="flex flex-col items-center justify-center py-10 text-center text-sm text-muted-foreground">
-                  <BarChart3 className="mb-3 size-10 text-muted-foreground/50" />
-                  No course details yet.
-                </div>
+              <CardContent className="space-y-6">
+                {overview.deepDive && (
+                  <>
+                    <CompletionCard
+                      completionRate={overview.selectedCourse.stats?.completionRate ?? null}
+                      averageProgress={overview.selectedCourse.stats?.averageProgress ?? null}
+                      stalled={overview.selectedCourse.stats?.stalled ?? 0}
+                    />
+                    <LessonFunnel
+                      key={overview.selectedCourse.id}
+                      funnel={overview.deepDive.funnel}
+                    />
+                    <StalledStudentsTable rows={overview.deepDive.stalledStudents} />
+                  </>
+                )}
               </CardContent>
             </Card>
           )}

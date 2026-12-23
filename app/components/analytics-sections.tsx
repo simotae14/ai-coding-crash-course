@@ -20,7 +20,7 @@ type CountryRow = ReturnType<typeof getRevenueByCountry>[number];
 type TopBuyer = ReturnType<typeof getTopBuyers>[number];
 type UnusedTeamSeats = ReturnType<typeof getUnusedTeamSeats>;
 
-function formatPercent(fraction: number) {
+export function formatPercent(fraction: number) {
   return `${(fraction * 100).toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
 }
 
@@ -33,11 +33,11 @@ function formatDate(iso: string) {
   });
 }
 
-function count(value: number) {
+export function count(value: number) {
   return value.toLocaleString("en-US");
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
+export function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
     <div>
       <p className="text-sm text-muted-foreground">{label}</p>
@@ -105,7 +105,7 @@ export function PppLossCard({ data, rangeLabel }: { data: PppLoss; rangeLabel: s
   );
 }
 
-function SectionTable({
+export function SectionTable({
   title,
   description,
   empty,
@@ -151,8 +151,8 @@ function SectionTable({
   );
 }
 
-const cell = "py-3 pr-4 last:pr-0";
-const numericCell = `${cell} text-right tabular-nums`;
+export const cell = "py-3 pr-4 last:pr-0";
+export const numericCell = `${cell} text-right tabular-nums`;
 
 export function RevenueByCountryTable({
   rows,
