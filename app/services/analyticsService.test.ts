@@ -20,6 +20,8 @@ import {
   getEnrollmentCount,
   getPreviousEarnings,
   getEnrollmentSeries,
+  getLessonFunnel,
+  getStalledStudents,
   getPppLoss,
   getRevenueByCountry,
   getPreviousEnrollmentCount,
@@ -139,6 +141,41 @@ function addCourse(instructorId: number, status: schema.CourseStatus) {
     })
     .returning()
     .get();
+}
+
+/** A module at the given position, with one lesson per entry in `lessonPositions`. */
+function addModuleWithLessons(courseId: number, position: number, lessonPositions: number[]) {
+  const mod = testDb
+    .insert(schema.modules)
+    .values({ courseId, title: `Module ${position}`, position })
+    .returning()
+    .get();
+  return lessonPositions.map((lessonPosition) =>
+    testDb
+      .insert(schema.lessons)
+      .values({
+        moduleId: mod.id,
+        title: `Lesson ${position}.${lessonPosition}`,
+        position: lessonPosition,
+      })
+      .returning()
+      .get()
+  );
+}
+
+function completeLesson(userId: number, lessonId: number, completedAt = daysAgo(1)) {
+  testDb
+    .insert(schema.lessonProgress)
+    .values({ userId, lessonId, status: schema.LessonProgressStatus.Completed, completedAt })
+    .run();
+}
+
+function markEnrollmentComplete(enrollmentId: number) {
+  testDb
+    .update(schema.enrollments)
+    .set({ completedAt: daysAgo(1) })
+    .where(eq(schema.enrollments.id, enrollmentId))
+    .run();
 }
 
 describe("analyticsService", () => {
@@ -532,6 +569,64 @@ describe("analyticsService", () => {
       expect(rowFor(base.course.id)?.unansweredQuestions).toBe(2);
     });
 
+    it("gives the all-time completion rate as completed enrollments over enrollments", () => {
+      markEnrollmentComplete(addEnrollment(base.course.id, daysAgo(200)).id);
+      addEnrollment(base.course.id, daysAgo(100));
+      addEnrollment(base.course.id, daysAgo(2));
+      addEnrollment(base.course.id, daysAgo(1));
+
+      expect(rowFor(base.course.id, "7d")?.completionRate).toBe(0.25);
+    });
+
+    it("averages progress over enrollments, counting duplicate progress rows once", () => {
+      const [first, second, third, fourth] = addModuleWithLessons(base.course.id, 1, [1, 2, 3, 4]);
+      const halfway = addEnrollment(base.course.id, daysAgo(10));
+      completeLesson(halfway.userId, first.id);
+      completeLesson(halfway.userId, first.id); // duplicate row
+      completeLesson(halfway.userId, first.id); // duplicate row
+      completeLesson(halfway.userId, second.id);
+      const finished = addEnrollment(base.course.id, daysAgo(10));
+      for (const lesson of [first, second, third, fourth]) completeLesson(finished.userId, lesson.id);
+      addEnrollment(base.course.id, daysAgo(10)); // nothing done
+      // Progress in another course doesn't count towards this one.
+      const [elsewhere] = addModuleWithLessons(addCourse(base.instructor.id, schema.CourseStatus.Published).id, 1, [1]);
+      completeLesson(halfway.userId, elsewhere.id);
+
+      // (2/4 + 4/4 + 0/4) / 3 = 0.5
+      expect(rowFor(base.course.id)?.averageProgress).toBe(0.5);
+    });
+
+    it("ignores lesson progress rows that aren't completed", () => {
+      const [lesson] = addModuleWithLessons(base.course.id, 1, [1, 2]);
+      const enrollment = addEnrollment(base.course.id, daysAgo(10));
+      testDb
+        .insert(schema.lessonProgress)
+        .values({
+          userId: enrollment.userId,
+          lessonId: lesson.id,
+          status: schema.LessonProgressStatus.InProgress,
+        })
+        .run();
+
+      expect(rowFor(base.course.id)?.averageProgress).toBe(0);
+    });
+
+    it("counts unfinished enrollments with no activity for more than 14 days as stalled", () => {
+      const [lesson] = addModuleWithLessons(base.course.id, 1, [1]);
+      addEnrollment(base.course.id, daysAgo(15)); // stalled: no lessons since enrolling
+      addEnrollment(base.course.id, daysAgo(13)); // enrolled recently
+      // NOW minus exactly 14 days is not more than 14 days ago.
+      addEnrollment(base.course.id, "2026-06-16T12:00:00.000Z");
+      addEnrollment(base.course.id, "2026-06-16T11:59:59.000Z"); // stalled
+      const active = addEnrollment(base.course.id, daysAgo(60));
+      completeLesson(active.userId, lesson.id, daysAgo(3));
+      const lapsed = addEnrollment(base.course.id, daysAgo(60)); // stalled
+      completeLesson(lapsed.userId, lesson.id, daysAgo(20));
+      markEnrollmentComplete(addEnrollment(base.course.id, daysAgo(60)).id); // finished
+
+      expect(rowFor(base.course.id)?.stalled).toBe(3);
+    });
+
     it("lists every course, with zeros and no rating when nothing happened", () => {
       const draft = addCourse(base.instructor.id, schema.CourseStatus.Draft);
       const other = addInstructor("other@example.com");
@@ -550,6 +645,9 @@ describe("analyticsService", () => {
         averageRating: null,
         ratingCount: 0,
         unansweredQuestions: 0,
+        completionRate: null,
+        averageProgress: null,
+        stalled: 0,
       });
     });
   });
@@ -834,6 +932,144 @@ describe("analyticsService", () => {
         buyersNeverEnrolled: 0,
         teamSeatStudents: 0,
       });
+    });
+  });
+
+  describe("getLessonFunnel", () => {
+    function funnel() {
+      return getLessonFunnel(base.instructor.id, base.course.id);
+    }
+
+    it("orders lessons by module then lesson position and counts skipped lessons as passed", () => {
+      // Created out of order, so the funnel has to sort by position.
+      const [m2l1, m2l2] = addModuleWithLessons(base.course.id, 2, [1, 2]);
+      const [m1l2, m1l1] = addModuleWithLessons(base.course.id, 1, [2, 1]);
+
+      const skipper = addEnrollment(base.course.id, daysAgo(10));
+      completeLesson(skipper.userId, m2l2.id); // skipped straight to the last lesson
+      const twoDone = addEnrollment(base.course.id, daysAgo(10));
+      completeLesson(twoDone.userId, m1l1.id);
+      completeLesson(twoDone.userId, m1l2.id);
+      const oneDone = addEnrollment(base.course.id, daysAgo(10));
+      completeLesson(oneDone.userId, m1l1.id);
+      completeLesson(oneDone.userId, m1l1.id); // duplicate row
+      addEnrollment(base.course.id, daysAgo(10)); // nothing done
+      completeLesson(addStudent().id, m2l1.id); // not enrolled, so not in the funnel
+
+      const result = funnel();
+      expect(result.enrolled).toBe(4);
+      expect(
+        result.modules.map((mod) => ({
+          title: mod.title,
+          firstShare: mod.firstShare,
+          lastShare: mod.lastShare,
+          drop: mod.drop,
+          lessons: mod.lessons.map(({ lessonId, reached, share, drop }) => ({
+            lessonId,
+            reached,
+            share,
+            drop,
+          })),
+        }))
+      ).toEqual([
+        {
+          title: "Module 1",
+          firstShare: 0.75,
+          lastShare: 0.5,
+          drop: 0.25,
+          lessons: [
+            { lessonId: m1l1.id, reached: 3, share: 0.75, drop: null },
+            { lessonId: m1l2.id, reached: 2, share: 0.5, drop: 0.25 },
+          ],
+        },
+        {
+          title: "Module 2",
+          firstShare: 0.25,
+          lastShare: 0.25,
+          drop: 0,
+          lessons: [
+            { lessonId: m2l1.id, reached: 1, share: 0.25, drop: 0.25 },
+            { lessonId: m2l2.id, reached: 1, share: 0.25, drop: 0 },
+          ],
+        },
+      ]);
+    });
+
+    it("highlights the 3 biggest lesson-to-lesson drops and flags their modules", () => {
+      const [l1, l2, l3] = addModuleWithLessons(base.course.id, 1, [1, 2, 3]);
+      const [l4] = addModuleWithLessons(base.course.id, 2, [1, 2]);
+      const [l6] = addModuleWithLessons(base.course.id, 3, [1, 2]);
+      // Reach of 10 students, each completing only their furthest lesson.
+      // Shares: l1 100%, l2 80%, l3 50%, l4 10%, l5 10%, l6 10%, l7 0%.
+      // Drops:  l2 20, l3 30, l4 40, l5 0, l6 0, l7 10.
+      const reach = [l1, l1, l2, l2, l2, l3, l3, l3, l3, l6];
+      for (const lesson of reach) {
+        completeLesson(addEnrollment(base.course.id, daysAgo(10)).userId, lesson.id);
+      }
+
+      const result = funnel();
+      const highlighted = result.modules
+        .flatMap((mod) => mod.lessons)
+        .filter((lesson) => lesson.isBiggestDrop)
+        .map((lesson) => lesson.lessonId);
+      expect(highlighted).toEqual([l2.id, l3.id, l4.id]);
+      expect(result.modules.map((mod) => mod.hasBiggestDrop)).toEqual([true, true, false]);
+    });
+
+    it("highlights no drops when the bars are flat", () => {
+      const [, second] = addModuleWithLessons(base.course.id, 1, [1, 2]);
+      completeLesson(addEnrollment(base.course.id, daysAgo(10)).userId, second.id);
+
+      const result = funnel();
+      expect(result.modules[0].lessons.map((lesson) => lesson.isBiggestDrop)).toEqual([
+        false,
+        false,
+      ]);
+    });
+
+    it("returns the lessons with zero shares when nobody is enrolled", () => {
+      const [lesson] = addModuleWithLessons(base.course.id, 1, [1]);
+
+      const result = funnel();
+      expect(result.enrolled).toBe(0);
+      expect(result.modules[0]).toMatchObject({
+        firstShare: 0,
+        lastShare: 0,
+        drop: 0,
+        hasBiggestDrop: false,
+        lessons: [{ lessonId: lesson.id, reached: 0, share: 0, drop: null, isBiggestDrop: false }],
+      });
+    });
+  });
+
+  describe("getStalledStudents", () => {
+    it("lists stalled students with their furthest completed lesson, longest inactive first", () => {
+      const [first, second] = addModuleWithLessons(base.course.id, 1, [1, 2]);
+      const neverStarted = addEnrollment(base.course.id, daysAgo(40));
+      const skipped = addEnrollment(base.course.id, daysAgo(60));
+      completeLesson(skipped.userId, second.id, daysAgo(20));
+      completeLesson(skipped.userId, first.id, daysAgo(25));
+      const active = addEnrollment(base.course.id, daysAgo(60));
+      completeLesson(active.userId, first.id, daysAgo(2));
+      // Enrolled in another of the instructor's courses: not part of this list.
+      addEnrollment(addCourse(base.instructor.id, schema.CourseStatus.Published).id, daysAgo(90));
+
+      expect(getStalledStudents(base.instructor.id, base.course.id, NOW)).toEqual([
+        {
+          userId: neverStarted.userId,
+          name: "Student 1",
+          email: "student1@example.com",
+          furthestLesson: null,
+          daysInactive: 40,
+        },
+        {
+          userId: skipped.userId,
+          name: "Student 2",
+          email: "student2@example.com",
+          furthestLesson: "Lesson 1.2",
+          daysInactive: 20,
+        },
+      ]);
     });
   });
 });
