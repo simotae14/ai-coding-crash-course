@@ -578,12 +578,10 @@ describe("analyticsService", () => {
       expect(rowFor(base.course.id, "7d")?.completionRate).toBe(0.25);
     });
 
-    it("averages progress over enrollments, counting duplicate progress rows once", () => {
+    it("averages progress over enrollments", () => {
       const [first, second, third, fourth] = addModuleWithLessons(base.course.id, 1, [1, 2, 3, 4]);
       const halfway = addEnrollment(base.course.id, daysAgo(10));
       completeLesson(halfway.userId, first.id);
-      completeLesson(halfway.userId, first.id); // duplicate row
-      completeLesson(halfway.userId, first.id); // duplicate row
       completeLesson(halfway.userId, second.id);
       const finished = addEnrollment(base.course.id, daysAgo(10));
       for (const lesson of [first, second, third, fourth]) completeLesson(finished.userId, lesson.id);
@@ -952,7 +950,6 @@ describe("analyticsService", () => {
       completeLesson(twoDone.userId, m1l2.id);
       const oneDone = addEnrollment(base.course.id, daysAgo(10));
       completeLesson(oneDone.userId, m1l1.id);
-      completeLesson(oneDone.userId, m1l1.id); // duplicate row
       addEnrollment(base.course.id, daysAgo(10)); // nothing done
       completeLesson(addStudent().id, m2l1.id); // not enrolled, so not in the funnel
 

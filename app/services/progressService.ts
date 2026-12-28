@@ -56,53 +56,37 @@ export function getLessonProgressForCourse(userId: number, courseId: number) {
 }
 
 export function markLessonComplete(userId: number, lessonId: number) {
-  const existing = getLessonProgress(userId, lessonId);
-
-  if (existing) {
-    return db
-      .update(lessonProgress)
-      .set({
-        status: LessonProgressStatus.Completed,
-        completedAt: new Date().toISOString(),
-      })
-      .where(eq(lessonProgress.id, existing.id))
-      .returning()
-      .get();
-  }
-
+  const completedAt = new Date().toISOString();
   return db
     .insert(lessonProgress)
     .values({
       userId,
       lessonId,
       status: LessonProgressStatus.Completed,
-      completedAt: new Date().toISOString(),
+      completedAt,
+    })
+    .onConflictDoUpdate({
+      target: [lessonProgress.userId, lessonProgress.lessonId],
+      set: { status: LessonProgressStatus.Completed, completedAt },
     })
     .returning()
     .get();
 }
 
+/** Never downgrades: a completed lesson stays completed, `completedAt` intact. */
 export function markLessonInProgress(userId: number, lessonId: number) {
-  const existing = getLessonProgress(userId, lessonId);
-
-  if (existing) {
-    if (existing.status === LessonProgressStatus.Completed) {
-      return existing;
-    }
-    return db
-      .update(lessonProgress)
-      .set({ status: LessonProgressStatus.InProgress })
-      .where(eq(lessonProgress.id, existing.id))
-      .returning()
-      .get();
-  }
-
   return db
     .insert(lessonProgress)
     .values({
       userId,
       lessonId,
       status: LessonProgressStatus.InProgress,
+    })
+    .onConflictDoUpdate({
+      target: [lessonProgress.userId, lessonProgress.lessonId],
+      set: {
+        status: sql`case when ${lessonProgress.status} = ${LessonProgressStatus.Completed} then ${lessonProgress.status} else ${LessonProgressStatus.InProgress} end`,
+      },
     })
     .returning()
     .get();

@@ -153,7 +153,10 @@ export const lessonProgress = sqliteTable(
   },
   (table) => [
     index("lesson_progress_lesson_user_idx").on(table.lessonId, table.userId),
-    index("lesson_progress_user_idx").on(table.userId),
+    uniqueIndex("lesson_progress_user_lesson_unique").on(
+      table.userId,
+      table.lessonId
+    ),
   ]
 );
 

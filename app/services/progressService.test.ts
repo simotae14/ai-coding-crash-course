@@ -132,6 +132,101 @@ describe("progressService", () => {
     });
   });
 
+  describe("one progress row per student per lesson", () => {
+    function rowsFor(lessonId: number) {
+      return getLessonProgressForCourse(base.user.id, base.course.id).filter(
+        (p) => p.lessonId === lessonId
+      );
+    }
+
+    it("keeps one completed row when a lesson is completed repeatedly", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+
+      markLessonComplete(base.user.id, lessons[0].id);
+      markLessonComplete(base.user.id, lessons[0].id);
+      markLessonComplete(base.user.id, lessons[0].id);
+
+      const rows = rowsFor(lessons[0].id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe(schema.LessonProgressStatus.Completed);
+    });
+
+    it("keeps one in-progress row when a lesson is marked in progress repeatedly", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+
+      markLessonInProgress(base.user.id, lessons[0].id);
+      markLessonInProgress(base.user.id, lessons[0].id);
+      markLessonInProgress(base.user.id, lessons[0].id);
+
+      const rows = rowsFor(lessons[0].id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe(schema.LessonProgressStatus.InProgress);
+      expect(rows[0].completedAt).toBeNull();
+    });
+
+    it("upgrades the single row from in progress to completed", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+
+      markLessonInProgress(base.user.id, lessons[0].id);
+      markLessonComplete(base.user.id, lessons[0].id);
+
+      const rows = rowsFor(lessons[0].id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe(schema.LessonProgressStatus.Completed);
+      expect(rows[0].completedAt).not.toBeNull();
+    });
+
+    it("does not downgrade a completed row or touch its completedAt when marked in progress", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+
+      const completed = markLessonComplete(base.user.id, lessons[0].id);
+      const returned = markLessonInProgress(base.user.id, lessons[0].id);
+
+      expect(returned.status).toBe(schema.LessonProgressStatus.Completed);
+      expect(returned.completedAt).toBe(completed.completedAt);
+      const rows = rowsFor(lessons[0].id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe(schema.LessonProgressStatus.Completed);
+      expect(rows[0].completedAt).toBe(completed.completedAt);
+    });
+
+    it("updates completedAt when a completed lesson is completed again", () => {
+      vi.useFakeTimers();
+      try {
+        const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+
+        vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+        markLessonComplete(base.user.id, lessons[0].id);
+        vi.setSystemTime(new Date("2026-01-02T00:00:00.000Z"));
+        markLessonComplete(base.user.id, lessons[0].id);
+
+        const rows = rowsFor(lessons[0].id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].completedAt).toBe("2026-01-02T00:00:00.000Z");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("rejects a direct duplicate insert for the same student and lesson", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+      markLessonComplete(base.user.id, lessons[0].id);
+
+      expect(() =>
+        testDb
+          .insert(schema.lessonProgress)
+          .values({
+            userId: base.user.id,
+            lessonId: lessons[0].id,
+            status: schema.LessonProgressStatus.Completed,
+            completedAt: new Date().toISOString(),
+          })
+          .run()
+      ).toThrow(/UNIQUE/);
+      expect(rowsFor(lessons[0].id)).toHaveLength(1);
+    });
+  });
+
   describe("getLessonProgress", () => {
     it("returns the progress record for a user/lesson pair", () => {
       const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);

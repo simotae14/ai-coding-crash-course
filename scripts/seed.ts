@@ -1955,7 +1955,7 @@ You've completed the Building REST APIs course. You now have the skills to build
 // Volume for the instructor analytics pages: ~55 more students buying,
 // enrolling and progressing over 180 days, three more courses, team purchases
 // with unused seats, PPP buyers from several countries (and some with no
-// country), realistic drop-off, and a few duplicate progress rows.
+// country) and realistic drop-off.
 //
 // Independent of the tests, but it follows the same data rules the app does:
 // - an individual purchase enrolls its buyer; a team purchase does not
@@ -1963,7 +1963,7 @@ You've completed the Building REST APIs course. You now have the skills to build
 //   redeemer, who does not join the team
 // - amountPaid is the PPP price for the purchase country when the course has
 //   PPP enabled, and listPrice is the course price per seat
-// - lesson_progress may hold duplicate (user, lesson) rows
+// - lesson_progress holds at most one row per (user, lesson)
 //
 // Everything random comes from a seeded generator, so every run produces the
 // same data relative to the day it runs.
@@ -2171,12 +2171,11 @@ function simulateProgress(
   userId: number,
   target: SellableCourse,
   enrolledDaysAgo: number
-): { completedDaysAgo: number | null; duplicateRows: number } {
+): { completedDaysAgo: number | null } {
   const { lessonIds, cliffIndex } = target;
-  let duplicateRows = 0;
 
   // Some students buy and never start.
-  if (rng.chance(0.15)) return { completedDaysAgo: null, duplicateRows };
+  if (rng.chance(0.15)) return { completedDaysAgo: null };
 
   // Pace: days between lessons. Bingers, steady learners and slow burners.
   const pace = rng.weighted([
@@ -2191,7 +2190,7 @@ function simulateProgress(
   for (let i = 0; i < lessonIds.length; i++) {
     if (day <= 0) {
       // Caught up with today — still active, mid-lesson.
-      return { completedDaysAgo: null, duplicateRows };
+      return { completedDaysAgo: null };
     }
 
     const keepGoing = i < 2 ? 0.9 : i === cliffIndex ? 0.7 : 0.97;
@@ -2205,7 +2204,7 @@ function simulateProgress(
           })
           .run();
       }
-      return { completedDaysAgo: null, duplicateRows };
+      return { completedDaysAgo: null };
     }
 
     // Skip the occasional lesson; the student still moves on past it.
@@ -2224,27 +2223,14 @@ function simulateProgress(
       })
       .run();
 
-    // A double-submitted completion — the table has no unique constraint.
-    if (rng.chance(0.03)) {
-      db.insert(schema.lessonProgress)
-        .values({
-          userId,
-          lessonId: lessonIds[i],
-          status: LessonProgressStatus.Completed,
-          completedAt: daysAgo(Math.max(0, day - 0.001)),
-        })
-        .run();
-      duplicateRows++;
-    }
-
     if (i === lessonIds.length - 1) {
-      return { completedDaysAgo: skipped ? null : day, duplicateRows };
+      return { completedDaysAgo: skipped ? null : day };
     }
 
     day -= rng.between(0.05, pace * 2);
   }
 
-  return { completedDaysAgo: null, duplicateRows };
+  return { completedDaysAgo: null };
 }
 
 function seedAnalyticsData(
@@ -2416,14 +2402,13 @@ function seedAnalyticsData(
   let purchaseCount = 0;
   let enrollmentCount = 0;
   let completedCount = 0;
-  let duplicateRowCount = 0;
 
   function enroll(
     userId: number,
     target: SellableCourse,
     enrolledDaysAgo: number
   ) {
-    const { completedDaysAgo, duplicateRows } = simulateProgress(
+    const { completedDaysAgo } = simulateProgress(
       db,
       rng,
       userId,
@@ -2441,7 +2426,6 @@ function seedAnalyticsData(
       .run();
     enrolled.add(key(userId, target.course.id));
     enrollmentCount++;
-    duplicateRowCount += duplicateRows;
     if (completedDaysAgo !== null) completedCount++;
   }
 
@@ -2631,7 +2615,7 @@ function seedAnalyticsData(
       `${course3.lessonIds.length} + ${course4.lessonIds.length} + ${course5.lessonIds.length} lessons), ` +
       `${studentCount} students, ${purchaseCount} purchases, ${teamCount} teams with ` +
       `${couponCount} coupons (${unusedSeats} unused), ${enrollmentCount} enrollments ` +
-      `(${completedCount} completed), ${duplicateRowCount} duplicate progress rows.`
+      `(${completedCount} completed).`
   );
 }
 

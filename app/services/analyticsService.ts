@@ -492,8 +492,8 @@ export function getBuyersAndStudents(
 
 /**
  * The enrolled student's completed-lesson rows in the enrollment's course, as
- * a correlated subquery selecting `value`. Duplicate rows are possible, so
- * aggregates over it must count distinct lessons.
+ * a correlated subquery selecting `value`. There is at most one row per
+ * student and lesson.
  */
 function completionsInCourse(value: SQL) {
   return db

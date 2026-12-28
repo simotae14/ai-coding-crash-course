@@ -71,6 +71,13 @@
       "when": 1797953183365,
       "tag": "0009_aspiring_loki",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798466788798,
+      "tag": "0010_jittery_martin_li",
+      "breakpoints": true
     }
   ]
 }
