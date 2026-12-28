@@ -525,7 +525,7 @@ function enrollmentActivity(instructorId: number, courseId: number | null = null
       name: users.name,
       email: users.email,
       completedAt: enrollments.completedAt,
-      completedLessons: sql<number>`${completionsInCourse(sql`count(distinct ${lessonProgress.lessonId})`)}`,
+      completedLessons: sql<number>`${completionsInCourse(sql`count(*)`)}`,
       lastActivityAt: sql<string>`coalesce(${latestCompletion}, ${enrollments.enrolledAt})`,
     })
     .from(enrollments)
@@ -640,7 +640,7 @@ function courseReach(instructorId: number, courseId: number) {
 function furthestLessonIndexes(courseId: number, order: { lessonId: number }[]) {
   const indexOf = new Map(order.map((lesson, index) => [lesson.lessonId, index]));
   const completions = db
-    .selectDistinct({ userId: enrollments.userId, lessonId: lessonProgress.lessonId })
+    .select({ userId: enrollments.userId, lessonId: lessonProgress.lessonId })
     .from(enrollments)
     .innerJoin(lessonProgress, eq(lessonProgress.userId, enrollments.userId))
     .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
