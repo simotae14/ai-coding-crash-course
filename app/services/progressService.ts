@@ -55,6 +55,9 @@ export function getLessonProgressForCourse(userId: number, courseId: number) {
     .all();
 }
 
+/** The unique key: one progress row per student per lesson. */
+const studentLesson = [lessonProgress.userId, lessonProgress.lessonId];
+
 export function markLessonComplete(userId: number, lessonId: number) {
   const completedAt = new Date().toISOString();
   return db
@@ -66,7 +69,7 @@ export function markLessonComplete(userId: number, lessonId: number) {
       completedAt,
     })
     .onConflictDoUpdate({
-      target: [lessonProgress.userId, lessonProgress.lessonId],
+      target: studentLesson,
       set: { status: LessonProgressStatus.Completed, completedAt },
     })
     .returning()
@@ -83,7 +86,7 @@ export function markLessonInProgress(userId: number, lessonId: number) {
       status: LessonProgressStatus.InProgress,
     })
     .onConflictDoUpdate({
-      target: [lessonProgress.userId, lessonProgress.lessonId],
+      target: studentLesson,
       set: {
         status: sql`case when ${lessonProgress.status} = ${LessonProgressStatus.Completed} then ${lessonProgress.status} else ${LessonProgressStatus.InProgress} end`,
       },

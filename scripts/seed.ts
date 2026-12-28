@@ -2171,11 +2171,11 @@ function simulateProgress(
   userId: number,
   target: SellableCourse,
   enrolledDaysAgo: number
-): { completedDaysAgo: number | null } {
+): number | null {
   const { lessonIds, cliffIndex } = target;
 
   // Some students buy and never start.
-  if (rng.chance(0.15)) return { completedDaysAgo: null };
+  if (rng.chance(0.15)) return null;
 
   // Pace: days between lessons. Bingers, steady learners and slow burners.
   const pace = rng.weighted([
@@ -2190,7 +2190,7 @@ function simulateProgress(
   for (let i = 0; i < lessonIds.length; i++) {
     if (day <= 0) {
       // Caught up with today — still active, mid-lesson.
-      return { completedDaysAgo: null };
+      return null;
     }
 
     const keepGoing = i < 2 ? 0.9 : i === cliffIndex ? 0.7 : 0.97;
@@ -2204,7 +2204,7 @@ function simulateProgress(
           })
           .run();
       }
-      return { completedDaysAgo: null };
+      return null;
     }
 
     // Skip the occasional lesson; the student still moves on past it.
@@ -2224,13 +2224,13 @@ function simulateProgress(
       .run();
 
     if (i === lessonIds.length - 1) {
-      return { completedDaysAgo: skipped ? null : day };
+      return skipped ? null : day;
     }
 
     day -= rng.between(0.05, pace * 2);
   }
 
-  return { completedDaysAgo: null };
+  return null;
 }
 
 function seedAnalyticsData(
@@ -2408,7 +2408,7 @@ function seedAnalyticsData(
     target: SellableCourse,
     enrolledDaysAgo: number
   ) {
-    const { completedDaysAgo } = simulateProgress(
+    const completedDaysAgo = simulateProgress(
       db,
       rng,
       userId,
