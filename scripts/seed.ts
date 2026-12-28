@@ -1719,7 +1719,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Emma — passed quiz 2 (2/2 correct)
   recordQuizAttempt(students[0].id, quiz2, quiz2OptionIds, [0, 1], 30);
 
-  // Emma — passed quiz 3 (2/3 correct, just barely at 67% with 70% passing = fail, then retake)
+  // Emma — failed quiz 3 first time (2/3 correct = 67%, under its 70% pass mark), then passed on retake
   recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 2], 28);
   // Retake — all correct
   recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 1, 2], 27);

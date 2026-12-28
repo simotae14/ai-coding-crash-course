@@ -116,10 +116,7 @@ export function getScore(quizId: any, answers: any): any {
     const totalQuestions = mcResult.total + tfResult.total;
     const overallScore = totalQuestions > 0 ? totalCorrect / totalQuestions : 0;
 
-    let passed = false;
-    if (overallScore > 0.7) {
-      passed = true;
-    }
+    const passed = isPassingScore(overallScore, quiz.passingScore);
 
     let grade = "F";
     if (overallScore >= 0.9) {
