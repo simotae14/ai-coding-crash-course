@@ -2631,7 +2631,7 @@ type QuizSpec = {
   questions: { text: string; options: string[] }[]; // first option is correct
 };
 
-/** A quiz with multiple-choice questions; returns the quiz and each question's options. */
+/** A quiz whose multiple-choice questions each have the first option correct. */
 function insertQuiz(db: Db, lessonId: number, spec: QuizSpec) {
   const [quiz] = db
     .insert(schema.quizzes)
@@ -2659,16 +2659,17 @@ function insertQuiz(db: Db, lessonId: number, spec: QuizSpec) {
         .run();
     });
   });
-  return quiz;
 }
 
-function daysAgoOf(iso: string) {
+/** Days between `iso` and now — the inverse of `daysAgo`. */
+function daysSince(iso: string) {
   return (Date.now() - Date.parse(iso)) / DAY_MS;
 }
 
 /**
- * Quizzes for the analytics courses, and attempts by the analytics students on
- * every quiz in a course they studied. A student takes a quiz shortly after
+ * Quizzes for the analytics courses, then attempts by the analytics students on
+ * every quiz in the database, including the main seed's quizzes on courses 1
+ * and 2, wherever they completed the quiz's lesson. A student takes a quiz shortly after
  * completing its lesson; some pass first time, some fail and retry (getting
  * better each time), and some give up without ever passing. The Docker draft
  * gets a quiz nobody can take yet, and the SQL course has none. Returns the
@@ -2857,7 +2858,7 @@ function seedAnalyticsQuizzes(
       if (completedAt === null || !rng.chance(0.85)) continue;
 
       let ability = rng.between(0.35, 1);
-      let day = daysAgoOf(completedAt) - rng.between(0.01, 0.2);
+      let day = daysSince(completedAt) - rng.between(0.01, 0.2);
       for (let attempt = 0; attempt < 3 && day > 0; attempt++) {
         const correct = new Set(
           rng

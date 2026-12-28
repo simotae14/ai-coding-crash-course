@@ -3,6 +3,7 @@ import { createTestDb, seedBaseData } from "~/test/setup";
 import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
 import type { AnalyticsRange } from "~/lib/analytics-range";
+import { isPassingScore } from "~/lib/quiz";
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
@@ -179,10 +180,20 @@ function addQuiz(lessonId: number, title: string, passingScore = 0.7) {
     .get();
 }
 
-function recordAttempt(quizId: number, userId: number, score: number) {
+function recordAttempt(
+  quiz: { id: number; passingScore: number },
+  userId: number,
+  score: number
+) {
   testDb
     .insert(schema.quizAttempts)
-    .values({ quizId, userId, score, passed: score >= 0.7, attemptedAt: daysAgo(1) })
+    .values({
+      quizId: quiz.id,
+      userId,
+      score,
+      passed: isPassingScore(score, quiz.passingScore),
+      attemptedAt: daysAgo(1),
+    })
     .run();
 }
 
@@ -1133,11 +1144,11 @@ describe("analyticsService", () => {
       const early = addQuiz(m1l1.id, "Early quiz", 0.8);
 
       const retrier = addStudent();
-      recordAttempt(early.id, retrier.id, 0.5);
-      recordAttempt(early.id, retrier.id, 0.9); // best attempt passes
+      recordAttempt(early, retrier.id, 0.5);
+      recordAttempt(early, retrier.id, 0.9); // best attempt passes
       const failer = addStudent();
-      recordAttempt(early.id, failer.id, 0.6);
-      recordAttempt(middle.id, failer.id, 1);
+      recordAttempt(early, failer.id, 0.6);
+      recordAttempt(middle, failer.id, 1);
 
       expect(quizRows()).toEqual([
         {

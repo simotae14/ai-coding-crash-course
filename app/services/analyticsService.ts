@@ -761,6 +761,8 @@ export function getStalledStudents(instructorId: number, courseId: number, now: 
 }
 
 // ─── Quizzes ───
+// Per-quiz results for the course deep dive. All-time, like engagement,
+// whatever range is selected.
 
 /**
  * The course's quizzes in lesson order (module position, then lesson
@@ -773,7 +775,6 @@ export function getQuizStatsForCourse(instructorId: number, courseId: number) {
     .select({
       quizId: quizzes.id,
       title: quizzes.title,
-      lessonId: lessons.id,
       lessonTitle: lessons.title,
       moduleTitle: modules.title,
     })
