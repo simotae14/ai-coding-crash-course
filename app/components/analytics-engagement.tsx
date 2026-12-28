@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Users } from "lucide-react";
-import type { getLessonFunnel, getStalledStudents } from "~/services/analyticsService";
+import type {
+  getLessonFunnel,
+  getQuizStatsForCourse,
+  getStalledStudents,
+} from "~/services/analyticsService";
 import { BIGGEST_DROPS, STALLED_AFTER_DAYS } from "~/lib/analytics-engagement";
 import { cn } from "~/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -14,12 +18,13 @@ import {
 } from "~/components/analytics-sections";
 
 // ─── Analytics Engagement ───
-// The per-course deep dive: completion metrics, the lesson drop-off funnel and
-// stalled students. All-time in v1, whatever range is selected.
+// The per-course deep dive: completion metrics, the lesson drop-off funnel,
+// stalled students and quiz results. All-time in v1, whatever range is selected.
 
 type Funnel = ReturnType<typeof getLessonFunnel>;
 type FunnelModule = Funnel["modules"][number];
 type StalledStudent = ReturnType<typeof getStalledStudents>[number];
+type QuizRow = ReturnType<typeof getQuizStatsForCourse>[number];
 
 /** A share as a whole percentage, or a dash when there is nothing to divide by. */
 export function percentOrDash(fraction: number | null) {
@@ -225,6 +230,51 @@ export function StalledStudentsTable({ rows }: { rows: StalledStudent[] }) {
             )}
           </td>
           <td className={numericCell}>{count(student.daysInactive)}</td>
+        </tr>
+      ))}
+    </SectionTable>
+  );
+}
+
+/**
+ * One row per quiz in lesson order. A quiz nobody has attempted says so
+ * instead of showing a 0% pass rate.
+ */
+export function QuizStatsTable({ rows }: { rows: QuizRow[] }) {
+  return (
+    <SectionTable
+      title="Quizzes"
+      description="All-time, judged by each student's best attempt, in lesson order"
+      empty="This course has no quizzes."
+      rowCount={rows.length}
+      headers={[
+        { label: "Quiz" },
+        { label: "Lesson" },
+        { label: "Attempts", numeric: true },
+        { label: "Students", numeric: true },
+        { label: "Avg. score", numeric: true },
+        { label: "Pass rate", numeric: true },
+      ]}
+    >
+      {rows.map((quiz) => (
+        <tr key={quiz.quizId} className="border-b last:border-0">
+          <td className={cn(cell, "font-medium")}>{quiz.title}</td>
+          <td className={cell}>
+            {quiz.lessonTitle}
+            <span className="block text-xs text-muted-foreground">{quiz.moduleTitle}</span>
+          </td>
+          {quiz.averageScore === null || quiz.passRate === null ? (
+            <td colSpan={4} className={cn(cell, "text-right text-muted-foreground")}>
+              No attempts yet
+            </td>
+          ) : (
+            <>
+              <td className={numericCell}>{count(quiz.attempts)}</td>
+              <td className={numericCell}>{count(quiz.students)}</td>
+              <td className={numericCell}>{formatPercent(quiz.averageScore)}</td>
+              <td className={numericCell}>{formatPercent(quiz.passRate)}</td>
+            </>
+          )}
         </tr>
       ))}
     </SectionTable>

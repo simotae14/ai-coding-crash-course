@@ -11,9 +11,11 @@ import {
   LessonProgressStatus,
   modules,
   purchases,
+  quizzes,
   users,
 } from "~/db/schema";
 import { getUnansweredQuestions } from "~/services/commentService";
+import { getQuizStats } from "~/services/quizScoringService";
 import { netFromGross } from "~/lib/revenue";
 import {
   bucketOf,
@@ -756,4 +758,47 @@ export function getStalledStudents(instructorId: number, courseId: number, now: 
       };
     })
     .sort((a, b) => b.daysInactive - a.daysInactive || a.name.localeCompare(b.name));
+}
+
+// ─── Quizzes ───
+
+/**
+ * The course's quizzes in lesson order (module position, then lesson
+ * position), each with its all-time stats judged by every student's best
+ * attempt (see `getQuizStats`). Average score and pass rate are null for a
+ * quiz nobody has attempted, so it doesn't read as a 0% failure.
+ */
+export function getQuizStatsForCourse(instructorId: number, courseId: number) {
+  return db
+    .select({
+      quizId: quizzes.id,
+      title: quizzes.title,
+      lessonId: lessons.id,
+      lessonTitle: lessons.title,
+      moduleTitle: modules.title,
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .where(ownCourses(instructorId, courseId))
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id),
+      asc(quizzes.id)
+    )
+    .all()
+    .map((quiz) => {
+      const stats = getQuizStats(quiz.quizId);
+      const attempted = stats.students > 0;
+      return {
+        ...quiz,
+        attempts: stats.attempts,
+        students: stats.students,
+        averageScore: attempted ? stats.averageScore : null,
+        passRate: attempted ? stats.passRate : null,
+      };
+    });
 }

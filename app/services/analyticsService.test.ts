@@ -21,6 +21,7 @@ import {
   getPreviousEarnings,
   getEnrollmentSeries,
   getLessonFunnel,
+  getQuizStatsForCourse,
   getStalledStudents,
   getPppLoss,
   getRevenueByCountry,
@@ -167,6 +168,21 @@ function completeLesson(userId: number, lessonId: number, completedAt = daysAgo(
   testDb
     .insert(schema.lessonProgress)
     .values({ userId, lessonId, status: schema.LessonProgressStatus.Completed, completedAt })
+    .run();
+}
+
+function addQuiz(lessonId: number, title: string, passingScore = 0.7) {
+  return testDb
+    .insert(schema.quizzes)
+    .values({ lessonId, title, passingScore })
+    .returning()
+    .get();
+}
+
+function recordAttempt(quizId: number, userId: number, score: number) {
+  testDb
+    .insert(schema.quizAttempts)
+    .values({ quizId, userId, score, passed: score >= 0.7, attemptedAt: daysAgo(1) })
     .run();
 }
 
@@ -1091,6 +1107,81 @@ describe("analyticsService", () => {
           daysInactive: 20,
         },
       ]);
+    });
+  });
+
+  describe("getQuizStatsForCourse", () => {
+    function quizRows() {
+      return getQuizStatsForCourse(base.instructor.id, base.course.id).map(
+        ({ title, lessonTitle, attempts, students, averageScore, passRate }) => ({
+          title,
+          lessonTitle,
+          attempts,
+          students,
+          averageScore,
+          passRate,
+        })
+      );
+    }
+
+    it("lists the course's quizzes in lesson order with best-attempt stats", () => {
+      // Created out of order, so the listing has to sort by position.
+      const [m2l1] = addModuleWithLessons(base.course.id, 2, [1]);
+      const [m1l2, m1l1] = addModuleWithLessons(base.course.id, 1, [2, 1]);
+      const late = addQuiz(m2l1.id, "Late quiz");
+      const middle = addQuiz(m1l2.id, "Middle quiz");
+      const early = addQuiz(m1l1.id, "Early quiz", 0.8);
+
+      const retrier = addStudent();
+      recordAttempt(early.id, retrier.id, 0.5);
+      recordAttempt(early.id, retrier.id, 0.9); // best attempt passes
+      const failer = addStudent();
+      recordAttempt(early.id, failer.id, 0.6);
+      recordAttempt(middle.id, failer.id, 1);
+
+      expect(quizRows()).toEqual([
+        {
+          title: "Early quiz",
+          lessonTitle: "Lesson 1.1",
+          attempts: 3,
+          students: 2,
+          averageScore: 0.75,
+          passRate: 0.5,
+        },
+        {
+          title: "Middle quiz",
+          lessonTitle: "Lesson 1.2",
+          attempts: 1,
+          students: 1,
+          averageScore: 1,
+          passRate: 1,
+        },
+        {
+          title: "Late quiz",
+          lessonTitle: "Lesson 2.1",
+          attempts: 0,
+          students: 0,
+          averageScore: null,
+          passRate: null,
+        },
+      ]);
+    });
+
+    it("leaves out quizzes from other courses and other instructors' courses", () => {
+      const [lesson] = addModuleWithLessons(base.course.id, 1, [1]);
+      addQuiz(lesson.id, "Own quiz");
+      const sibling = addCourse(base.instructor.id, schema.CourseStatus.Published);
+      addQuiz(addModuleWithLessons(sibling.id, 1, [1])[0].id, "Sibling quiz");
+      const other = addCourse(addInstructor("other@example.com").id, schema.CourseStatus.Published);
+      addQuiz(addModuleWithLessons(other.id, 1, [1])[0].id, "Other instructor's quiz");
+
+      expect(quizRows().map((row) => row.title)).toEqual(["Own quiz"]);
+      expect(getQuizStatsForCourse(base.instructor.id, other.id)).toEqual([]);
+    });
+
+    it("is empty for a course without quizzes", () => {
+      addModuleWithLessons(base.course.id, 1, [1, 2]);
+      expect(getQuizStatsForCourse(base.instructor.id, base.course.id)).toEqual([]);
     });
   });
 });

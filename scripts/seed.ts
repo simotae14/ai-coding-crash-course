@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { count as sqlCount, eq } from "drizzle-orm";
+import { and, count as sqlCount, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
@@ -2610,13 +2610,293 @@ function seedAnalyticsData(
     }
   }
 
+  const quizAttemptCount = seedAnalyticsQuizzes(db, rng, {
+    course3LessonIds: course3.lessonIds,
+    course5LessonIds: course5.lessonIds,
+    studentIds: students.map((s) => s.user.id),
+  });
+
   console.log(
     `Created analytics data: 1 instructor with no courses, 3 courses (` +
       `${course3.lessonIds.length} + ${course4.lessonIds.length} + ${course5.lessonIds.length} lessons), ` +
       `${studentCount} students, ${purchaseCount} purchases, ${teamCount} teams with ` +
       `${couponCount} coupons (${unusedSeats} unused), ${enrollmentCount} enrollments ` +
-      `(${completedCount} completed).`
+      `(${completedCount} completed), ${quizAttemptCount} quiz attempts.`
   );
+}
+
+type QuizSpec = {
+  title: string;
+  passingScore: number;
+  questions: { text: string; options: string[] }[]; // first option is correct
+};
+
+/** A quiz with multiple-choice questions; returns the quiz and each question's options. */
+function insertQuiz(db: Db, lessonId: number, spec: QuizSpec) {
+  const [quiz] = db
+    .insert(schema.quizzes)
+    .values({ lessonId, title: spec.title, passingScore: spec.passingScore })
+    .returning()
+    .all();
+  spec.questions.forEach((q, qi) => {
+    const [question] = db
+      .insert(schema.quizQuestions)
+      .values({
+        quizId: quiz.id,
+        questionText: q.text,
+        questionType: QuestionType.MultipleChoice,
+        position: qi + 1,
+      })
+      .returning()
+      .all();
+    q.options.forEach((text, oi) => {
+      db.insert(schema.quizOptions)
+        .values({
+          questionId: question.id,
+          optionText: text,
+          isCorrect: oi === 0,
+        })
+        .run();
+    });
+  });
+  return quiz;
+}
+
+function daysAgoOf(iso: string) {
+  return (Date.now() - Date.parse(iso)) / DAY_MS;
+}
+
+/**
+ * Quizzes for the analytics courses, and attempts by the analytics students on
+ * every quiz in a course they studied. A student takes a quiz shortly after
+ * completing its lesson; some pass first time, some fail and retry (getting
+ * better each time), and some give up without ever passing. The Docker draft
+ * gets a quiz nobody can take yet, and the SQL course has none. Returns the
+ * number of attempts.
+ */
+function seedAnalyticsQuizzes(
+  db: Db,
+  rng: Rng,
+  ctx: {
+    course3LessonIds: number[];
+    course5LessonIds: number[];
+    studentIds: number[];
+  }
+) {
+  insertQuiz(db, ctx.course3LessonIds[1], {
+    title: "Compound Components Check",
+    passingScore: 0.7,
+    questions: [
+      {
+        text: "How do compound components usually share state?",
+        options: [
+          "Through React context",
+          "Through global variables",
+          "Through refs on the DOM",
+        ],
+      },
+      {
+        text: "Which is a typical compound component API?",
+        options: [
+          "<Tabs><Tabs.List /></Tabs>",
+          "<Tabs config={{...}} />",
+          "tabs.render()",
+        ],
+      },
+      {
+        text: "Compound components trade configuration props for…",
+        options: ["Composition", "Inheritance", "Global state"],
+      },
+      {
+        text: "What should a sub-component do when used outside its parent?",
+        options: [
+          "Throw a helpful error",
+          "Render nothing silently",
+          "Create its own parent",
+        ],
+      },
+    ],
+  });
+  insertQuiz(db, ctx.course3LessonIds[6], {
+    title: "State Machine Fundamentals",
+    passingScore: 0.8,
+    questions: [
+      {
+        text: "A finite state machine is in how many states at once?",
+        options: ["Exactly one", "Any number", "At least two"],
+      },
+      {
+        text: "What moves a machine from one state to another?",
+        options: ["An event", "A re-render", "A timeout only"],
+      },
+      {
+        text: "Which bug do state machines prevent best?",
+        options: [
+          "Impossible state combinations",
+          "Slow renders",
+          "Type errors",
+        ],
+      },
+      {
+        text: "Where should side effects of a transition live?",
+        options: [
+          "In actions on the transition",
+          "In the render function",
+          "In CSS",
+        ],
+      },
+      {
+        text: "A guard decides…",
+        options: [
+          "Whether a transition may happen",
+          "Which component renders",
+          "The initial context",
+        ],
+      },
+    ],
+  });
+  insertQuiz(db, ctx.course3LessonIds[ctx.course3LessonIds.length - 1], {
+    title: "Performance Final",
+    passingScore: 0.75,
+    questions: [
+      {
+        text: "What does React.memo skip?",
+        options: [
+          "Re-rendering with equal props",
+          "The first render",
+          "Effects",
+        ],
+      },
+      {
+        text: "startTransition marks an update as…",
+        options: ["Non-urgent", "Synchronous", "Cancelled"],
+      },
+      {
+        text: "What should you do before memoizing?",
+        options: [
+          "Profile the render",
+          "Memoize everything",
+          "Remove all state",
+        ],
+      },
+      {
+        text: "Suspense shows its fallback while…",
+        options: [
+          "A child is waiting on data or code",
+          "An error is thrown",
+          "State updates",
+        ],
+      },
+    ],
+  });
+  insertQuiz(db, ctx.course5LessonIds[1], {
+    title: "Dockerfile Basics",
+    passingScore: 0.7,
+    questions: [
+      {
+        text: "Which instruction sets the base image?",
+        options: ["FROM", "BASE", "IMAGE"],
+      },
+      {
+        text: "Why copy package.json before the rest of the source?",
+        options: [
+          "To cache the dependency layer",
+          "It is required by Docker",
+          "To shrink the image",
+        ],
+      },
+    ],
+  });
+
+  const quizList = db
+    .select({
+      id: schema.quizzes.id,
+      lessonId: schema.quizzes.lessonId,
+      passingScore: schema.quizzes.passingScore,
+    })
+    .from(schema.quizzes)
+    .all();
+
+  let attemptCount = 0;
+  for (const quiz of quizList) {
+    const questions = db
+      .select({ id: schema.quizQuestions.id })
+      .from(schema.quizQuestions)
+      .where(eq(schema.quizQuestions.quizId, quiz.id))
+      .orderBy(schema.quizQuestions.position)
+      .all()
+      .map((q) => ({
+        id: q.id,
+        options: db
+          .select({
+            id: schema.quizOptions.id,
+            correct: schema.quizOptions.isCorrect,
+          })
+          .from(schema.quizOptions)
+          .where(eq(schema.quizOptions.questionId, q.id))
+          .all(),
+      }));
+    if (questions.length === 0) continue;
+
+    const completions = db
+      .select({
+        userId: schema.lessonProgress.userId,
+        completedAt: schema.lessonProgress.completedAt,
+      })
+      .from(schema.lessonProgress)
+      .where(
+        and(
+          eq(schema.lessonProgress.lessonId, quiz.lessonId),
+          eq(schema.lessonProgress.status, LessonProgressStatus.Completed),
+          inArray(schema.lessonProgress.userId, ctx.studentIds)
+        )
+      )
+      .all();
+
+    for (const { userId, completedAt } of completions) {
+      if (completedAt === null || !rng.chance(0.85)) continue;
+
+      let ability = rng.between(0.35, 1);
+      let day = daysAgoOf(completedAt) - rng.between(0.01, 0.2);
+      for (let attempt = 0; attempt < 3 && day > 0; attempt++) {
+        const correct = new Set(
+          rng
+            .shuffle(questions.map((_, i) => i))
+            .filter(() => rng.chance(ability))
+        );
+        const score = correct.size / questions.length;
+        const passed = isPassingScore(score, quiz.passingScore);
+        const [row] = db
+          .insert(schema.quizAttempts)
+          .values({
+            userId,
+            quizId: quiz.id,
+            score,
+            passed,
+            attemptedAt: daysAgo(day),
+          })
+          .returning()
+          .all();
+        questions.forEach((q, qi) => {
+          const option = q.options.find((o) => o.correct === correct.has(qi))!;
+          db.insert(schema.quizAnswers)
+            .values({
+              attemptId: row.id,
+              questionId: q.id,
+              selectedOptionId: option.id,
+            })
+            .run();
+        });
+        attemptCount++;
+
+        // Passed, or gave up without ever passing.
+        if (passed || !rng.chance(0.6)) break;
+        ability = Math.min(1, ability + 0.25);
+        day -= rng.between(0.05, 3);
+      }
+    }
+  }
+  return attemptCount;
 }
 
 seed().catch(console.error);

@@ -21,6 +21,7 @@ import {
   getPreviousEarnings,
   getPppLoss,
   getPreviousEnrollmentCount,
+  getQuizStatsForCourse,
   getRevenueByCountry,
   getRevenueSeries,
   getStalledStudents,
@@ -43,6 +44,7 @@ import {
 import {
   CompletionCard,
   LessonFunnel,
+  QuizStatsTable,
   StalledStudentsTable,
   percentOrDash,
 } from "~/components/analytics-engagement";
@@ -151,6 +153,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
           : {
               funnel: getLessonFunnel(instructorId, courseId),
               stalledStudents: getStalledStudents(instructorId, courseId, now),
+              quizzes: getQuizStatsForCourse(instructorId, courseId),
             },
     },
   };
@@ -461,6 +464,7 @@ export default function InstructorAnalytics({ loaderData }: Route.ComponentProps
                       funnel={overview.deepDive.funnel}
                     />
                     <StalledStudentsTable rows={overview.deepDive.stalledStudents} />
+                    <QuizStatsTable rows={overview.deepDive.quizzes} />
                   </>
                 )}
               </CardContent>
