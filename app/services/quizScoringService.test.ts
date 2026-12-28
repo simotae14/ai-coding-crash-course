@@ -12,7 +12,8 @@ vi.mock("~/db", () => ({
 }));
 
 // Import after mock so the module picks up our test db
-import { getQuizStats } from "./quizScoringService";
+import { computeResult, getQuizStats } from "./quizScoringService";
+import { getAttemptById } from "./quizService";
 
 function createQuiz(passingScore: number) {
   const mod = testDb
@@ -50,6 +51,40 @@ function recordAttempt(
     .insert(schema.quizAttempts)
     .values({ userId, quizId, score, passed })
     .run();
+}
+
+/** A quiz of `questionCount` multiple-choice questions, each with one right and one wrong option. */
+function createQuizWithQuestions(passingScore: number, questionCount: number) {
+  const quiz = createQuiz(passingScore);
+  const questions = Array.from({ length: questionCount }, (_, i) => {
+    const question = testDb
+      .insert(schema.quizQuestions)
+      .values({
+        quizId: quiz.id,
+        questionText: `Question ${i + 1}`,
+        questionType: schema.QuestionType.MultipleChoice,
+        position: i + 1,
+      })
+      .returning()
+      .get();
+    const [right, wrong] = [true, false].map((isCorrect) =>
+      testDb
+        .insert(schema.quizOptions)
+        .values({ questionId: question.id, optionText: String(isCorrect), isCorrect })
+        .returning()
+        .get()
+    );
+    return { questionId: question.id, rightId: right.id, wrongId: wrong.id };
+  });
+
+  /** Answers with the first `correctCount` questions right and the rest wrong. */
+  function answers(correctCount: number): Record<number, number> {
+    return Object.fromEntries(
+      questions.map((q, i) => [q.questionId, i < correctCount ? q.rightId : q.wrongId])
+    );
+  }
+
+  return { quiz, answers };
 }
 
 describe("getQuizStats", () => {
@@ -136,5 +171,48 @@ describe("getQuizStats", () => {
       averageScore: 0.3,
       passRate: 0,
     });
+  });
+});
+
+describe("computeResult", () => {
+  beforeEach(() => {
+    testDb = createTestDb();
+    base = seedBaseData(testDb);
+  });
+
+  function submit(passingScore: number, questionCount: number, correctCount: number) {
+    const { quiz, answers } = createQuizWithQuestions(passingScore, questionCount);
+    const result = computeResult(base.user.id, quiz.id, answers(correctCount));
+    const stored = getAttemptById(result.attemptId);
+    return { result, stored };
+  }
+
+  it("passes a score exactly at the pass mark, and stores it as passed", () => {
+    const { result, stored } = submit(0.7, 10, 7);
+
+    expect(result.score).toBe(0.7);
+    expect(result.passed).toBe(true);
+    expect(stored?.passed).toBe(true);
+  });
+
+  it("fails a score just below the pass mark, and stores it as failed", () => {
+    const { result, stored } = submit(0.7, 10, 6);
+
+    expect(result.passed).toBe(false);
+    expect(stored?.passed).toBe(false);
+  });
+
+  it("passes against a pass mark lower than 70%", () => {
+    const { result, stored } = submit(0.6, 5, 3);
+
+    expect(result.passed).toBe(true);
+    expect(stored?.passed).toBe(true);
+  });
+
+  it("fails against a pass mark higher than 70%", () => {
+    const { result, stored } = submit(0.9, 10, 8);
+
+    expect(result.passed).toBe(false);
+    expect(stored?.passed).toBe(false);
   });
 });

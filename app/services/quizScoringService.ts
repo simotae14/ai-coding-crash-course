@@ -1,5 +1,6 @@
 import { eq, and, count, max } from "drizzle-orm";
 import { db, getSqlite } from "~/db";
+import { isPassingScore } from "~/lib/quiz";
 import {
   quizzes,
   quizQuestions,
@@ -231,7 +232,7 @@ export function computeResult(
     }
 
     const scoreValue = total > 0 ? correct / total : 0;
-    const passed = scoreValue > 0.7;
+    const passed = isPassingScore(scoreValue, quiz.passingScore);
     const grade = calculateGrade(scoreValue);
 
     const attempt = db
@@ -313,7 +314,7 @@ export function getQuizStats(quizId: number): QuizStats {
     const best = row.bestScore ?? 0;
     attempts += row.attempts;
     totalBest += best;
-    if (best >= row.passingScore) passed++;
+    if (isPassingScore(best, row.passingScore)) passed++;
   }
 
   return {
