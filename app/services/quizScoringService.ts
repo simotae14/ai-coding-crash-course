@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, count, max } from "drizzle-orm";
 import { db, getSqlite } from "~/db";
 import {
   quizzes,
@@ -272,47 +272,56 @@ export function computeResult(
   }
 }
 
-export function getQuizStats(quizId: any): any {
-  try {
-    const rows: any = getSqlite()
-      .prepare(
-        `SELECT
-        COUNT(*) as total_attempts,
-        AVG(score) as avg_score,
-        MAX(score) as high_score,
-        MIN(score) as low_score,
-        SUM(CASE WHEN passed = 1 THEN 1 ELSE 0 END) as pass_count
-      FROM quiz_attempts WHERE quiz_id = ?`
-      )
-      .get(quizId);
+export type QuizStats = {
+  /** Every attempt on the quiz, retries included. */
+  attempts: number;
+  /** Distinct students who attempted the quiz. */
+  students: number;
+  /** Mean of each student's best score (0–1). */
+  averageScore: number;
+  /** Share of students whose best score meets the quiz's passing score (0–1). */
+  passRate: number;
+};
 
-    if (!rows || rows.total_attempts === 0) {
-      return {
-        totalAttempts: 0,
-        averageScore: 0,
-        highScore: 0,
-        lowScore: 0,
-        passRate: 0,
-      };
-    }
+/**
+ * Per-student stats for a quiz, judged by each student's best attempt.
+ * Pass/fail comes from the quiz's own `passingScore`, not the stored `passed`
+ * flag, which was historically computed against a hard-coded threshold.
+ */
+export function getQuizStats(quizId: number): QuizStats {
+  const perStudent = db
+    .select({
+      attempts: count(),
+      bestScore: max(quizAttempts.score),
+      passingScore: quizzes.passingScore,
+    })
+    .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizzes.id, quizAttempts.quizId))
+    .where(eq(quizAttempts.quizId, quizId))
+    .groupBy(quizAttempts.userId, quizzes.passingScore)
+    .all();
 
-    return {
-      totalAttempts: rows.total_attempts,
-      averageScore: rows.avg_score,
-      highScore: rows.high_score,
-      lowScore: rows.low_score,
-      passRate: rows.pass_count / rows.total_attempts,
-    };
-  } catch (e) {
-    console.log(e);
-    return {
-      totalAttempts: 0,
-      averageScore: 0,
-      highScore: 0,
-      lowScore: 0,
-      passRate: 0,
-    };
+  const students = perStudent.length;
+  if (students === 0) {
+    return { attempts: 0, students: 0, averageScore: 0, passRate: 0 };
   }
+
+  let attempts = 0;
+  let totalBest = 0;
+  let passed = 0;
+  for (const row of perStudent) {
+    const best = row.bestScore ?? 0;
+    attempts += row.attempts;
+    totalBest += best;
+    if (best >= row.passingScore) passed++;
+  }
+
+  return {
+    attempts,
+    students,
+    averageScore: totalBest / students,
+    passRate: passed / students,
+  };
 }
 
 export function getUserQuizHistory(userId: any, quizId: any): any {
